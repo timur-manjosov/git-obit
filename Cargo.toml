@@ -1,0 +1,65 @@
+[package]
+name = "git-obit"
+version = "0.1.0"
+edition = "2024"
+# Floor set by tree-sitter 0.27 (its MSRV is 1.90).
+rust-version = "1.90"
+description = "Obituaries for deleted code: a git subcommand that writes a dignified, slightly absurd death notice for every function your repository ever buried."
+license = "MIT OR Apache-2.0"
+# Placeholder until the repository is published; replaced with the real URL afterwards.
+repository = "https://github.com/OWNER/git-obit"
+readme = "README.md"
+keywords = ["git", "tree-sitter", "obituary", "cli", "history"]
+categories = ["command-line-utilities", "development-tools"]
+exclude = ["/prompts", "/.github"]
+
+[lib]
+name = "git_obit"
+path = "src/lib.rs"
+
+[[bin]]
+name = "git-obit"
+path = "src/main.rs"
+
+[dependencies]
+
+[dev-dependencies]
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+unreachable_pub = "warn"
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+
+# A panic is a bug in this tool, never an error-handling strategy: failures travel
+# as `Result`s. Tests are exempt (see clippy.toml).
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+# The library writes to `impl Write` sinks it is handed; only the binary talks to the terminal.
+print_stdout = "deny"
+print_stderr = "deny"
+
+# Pedantic exceptions, each with a reason:
+# `history::HistoryError` reads better at call sites than `history::Error`.
+module_name_repetitions = "allow"
+# Counts, ages and timestamps are bounded by repository size, and the statistics code
+# converts between integer widths and `f64` on purpose. Every lossy cast is spot-checked
+# in tests rather than wrapped in `try_from` noise.
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+cast_possible_wrap = "allow"
+# The prose tables are long by nature: one slot, many variants.
+too_many_lines = "allow"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

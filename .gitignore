@@ -1,0 +1,16 @@
+# Build artifacts
+/target
+
+# Pending insta snapshots (accepted ones are committed as *.snap)
+*.snap.new
+.pending-snap
+
+# Editor and OS noise
+*.swp
+*~
+.DS_Store
+.idea/
+.vscode/
+
+# The prompt this project was started from: working notes, not part of the product.
+/prompts/
