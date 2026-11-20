@@ -349,7 +349,7 @@ fn serial_undertaker(chronicle: &Chronicle, window: &Window, settings: Settings)
             "A true professional: {name} has presided over the funerals of {stat} and kept every one dignified.",
             "{Name} has seen {stat} out and not once forgotten the flowers.",
         ])
-        .replace("{Name}", &capitalize_first(&name))
+        .replace("{Name}", &sentence_start(&name))
         .replace("{name}", &name)
         .replace("{stat}", &funerals);
     Some(Honour {
@@ -404,12 +404,18 @@ fn great_extinction(chronicle: &Chronicle, window: &Window, settings: Settings) 
     })
 }
 
-fn capitalize_first(text: &str) -> String {
-    let mut chars = text.chars();
-    chars
-        .next()
-        .map(|first| first.to_uppercase().chain(chars).collect())
-        .unwrap_or_default()
+/// A name at the start of a sentence: real names stay as written, the anonymous placeholder
+/// ("a developer") gets its capital.
+fn sentence_start(name: &str) -> String {
+    if name == ANONYMOUS_AUTHOR {
+        let mut chars = name.chars();
+        chars
+            .next()
+            .map(|first| first.to_uppercase().chain(chars).collect())
+            .unwrap_or_default()
+    } else {
+        name.to_owned()
+    }
 }
 
 #[cfg(test)]
@@ -417,10 +423,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn capitalizing_the_first_letter_only() {
-        assert_eq!(capitalize_first("a developer"), "A developer");
-        assert_eq!(capitalize_first("élan"), "Élan");
-        assert_eq!(capitalize_first(""), "");
+    fn only_the_anonymous_placeholder_is_capitalized() {
+        assert_eq!(sentence_start("a developer"), "A developer");
+        assert_eq!(sentence_start("dependabot[bot]"), "dependabot[bot]");
+        assert_eq!(sentence_start("timur-manjosov"), "timur-manjosov");
+        assert_eq!(sentence_start(""), "");
     }
 
     #[test]

@@ -54,6 +54,38 @@ pub fn truncate(text: &str, max: usize) -> String {
     kept
 }
 
+/// Cuts `text` to at most `max` columns by removing its *beginning*, which is the less
+/// interesting end of a path: `crates/searcher/src/core.rs` becomes `…/src/core.rs`.
+#[must_use]
+pub(super) fn truncate_left(text: &str, max: usize) -> String {
+    if width_of(text) <= max {
+        return text.to_owned();
+    }
+    let budget = max.saturating_sub(1);
+    let mut kept: Vec<char> = Vec::new();
+    let mut used = 0;
+    for c in text.chars().rev() {
+        let w = c.width().unwrap_or(0);
+        if used + w > budget {
+            break;
+        }
+        kept.push(c);
+        used += w;
+    }
+    kept.reverse();
+    let tail: String = kept.into_iter().collect();
+    // Start at a directory boundary rather than in the middle of a name.
+    let tail = match tail.find('/') {
+        Some(boundary) if boundary > 0 => tail[boundary..].to_owned(),
+        _ => tail,
+    };
+    if max > 0 {
+        format!("{ELLIPSIS}{tail}")
+    } else {
+        String::new()
+    }
+}
+
 /// Word-wraps `text` to `width` columns. Never breaks inside a hyphenated word, but does
 /// break an over-long word (a deep path) rather than overflow.
 #[must_use]
@@ -141,6 +173,17 @@ mod tests {
         assert_eq!(truncate("日本語", 4), "日…");
         assert_eq!(truncate("abc", 0), "");
         assert!(width_of(&truncate("日本語日本語", 5)) <= 5);
+    }
+
+    #[test]
+    fn left_truncation_keeps_the_end_of_a_path() {
+        assert_eq!(
+            truncate_left("crates/searcher/src/core.rs", 14),
+            "…/src/core.rs"
+        );
+        assert_eq!(truncate_left("core.rs", 14), "core.rs");
+        assert!(width_of(&truncate_left("日本語日本語日本語", 7)) <= 7);
+        assert_eq!(truncate_left("abc", 0), "");
     }
 
     #[test]

@@ -8,7 +8,7 @@ use crate::obituary::{LedgerEntry, Obituary, thousands};
 use crate::stats::{Census, Graveyard, HallOfFame, Holder, Honour};
 
 use super::graveyard::{self, Line};
-use super::layout::{center, hang, truncate, width_of, wrap};
+use super::layout::{center, hang, truncate, truncate_left, width_of, wrap};
 use super::style::{Styles, Tone};
 use super::{ObituaryReport, Renderer};
 
@@ -85,11 +85,18 @@ impl TerminalRenderer {
         let width = self.card_width();
         let mut lines = vec![self.rule('─', width)];
         lines.extend(self.centered(Tone::Banner, &obituary.banner, width));
-        lines.extend(self.centered(Tone::Title, &obituary.title, width));
+        let title = fit_title(
+            &obituary.title,
+            obituary.facts.keyword,
+            &obituary.facts.qualified_name,
+            width,
+        );
+        lines.push(self.styles.paint(Tone::Title, &center(&title, width)));
         if width_of(&obituary.subtitle) <= width {
             lines.extend(self.centered(Tone::Subtitle, &obituary.subtitle, width));
         } else {
-            lines.extend(self.centered(Tone::Subtitle, &obituary.location, width));
+            let location = truncate_left(&obituary.location, width);
+            lines.push(self.styles.paint(Tone::Subtitle, &center(&location, width)));
             lines.extend(self.centered(Tone::Subtitle, &obituary.lifetime, width));
         }
         lines.push(self.rule('─', width));
@@ -449,6 +456,35 @@ impl TerminalRenderer {
     }
 }
 
+/// The name line of a card. A title that is too wide for the card first loses its scope
+/// (`fn …::name()`), and if even that does not fit it is left on one line to overflow:
+/// a name is never broken in the middle.
+fn fit_title(title: &str, keyword: Option<&str>, qualified_name: &str, width: usize) -> String {
+    if width_of(title) <= width {
+        return title.to_owned();
+    }
+    let (scope, name) = match qualified_name.rfind(['.', ':']) {
+        Some(split) => (&qualified_name[..=split], &qualified_name[split + 1..]),
+        None => ("", qualified_name),
+    };
+    let separator = if scope.ends_with("::") {
+        "::"
+    } else if scope.is_empty() {
+        ""
+    } else {
+        "."
+    };
+    let elided = if scope.is_empty() {
+        String::new()
+    } else {
+        format!("…{separator}")
+    };
+    match keyword {
+        Some(keyword) => format!("{keyword} {elided}{name}()"),
+        None => format!("{elided}{name}()"),
+    }
+}
+
 fn obituary_footer(report: &ObituaryReport<'_>) -> String {
     let history = match report.horizon {
         Horizon::Root => String::new(),
@@ -499,6 +535,32 @@ mod tests {
                 .filter(|&c| c == '█')
                 .count()
                 >= BAR_WIDTH / 2
+        );
+    }
+
+    #[test]
+    fn titles_that_fit_are_left_alone() {
+        assert_eq!(
+            fit_title("fn parse()", Some("fn"), "parse", 60),
+            "fn parse()"
+        );
+    }
+
+    #[test]
+    fn titles_that_do_not_fit_lose_their_scope_before_anything_else() {
+        let qualified = "tests::syntax_errors_are_flagged_but_both_functions_survive";
+        let title = format!("fn {qualified}()");
+        assert_eq!(
+            fit_title(&title, Some("fn"), qualified, 60),
+            "fn …::syntax_errors_are_flagged_but_both_functions_survive()"
+        );
+        assert_eq!(
+            fit_title("def Config.parse()", Some("def"), "Config.parse", 8),
+            "def ….parse()"
+        );
+        assert_eq!(
+            fit_title("Outer.inner()", None, "Outer.inner", 5),
+            "….inner()"
         );
     }
 

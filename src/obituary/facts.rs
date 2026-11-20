@@ -21,6 +21,9 @@ use super::picker::Seed;
 /// What to call an author who prefers not to be named.
 pub const ANONYMOUS_AUTHOR: &str = "a developer";
 
+/// Qualified names longer than this are shortened to their simple name in prose.
+const MAX_QUALIFIED_NAME_IN_PROSE: usize = 40;
+
 /// How many relatives an obituary may name.
 const MAX_FEATURED_RELATIVES: usize = 2;
 
@@ -51,6 +54,22 @@ impl Person {
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// The name as it reads at the start of a sentence. A real name stays exactly as the
+    /// person wrote it (`dependabot[bot]`, `timur-manjosov`); only the anonymous
+    /// placeholder, which is ordinary prose, gets a capital letter.
+    #[must_use]
+    pub fn at_sentence_start(&self) -> String {
+        if self.0 == ANONYMOUS_AUTHOR {
+            let mut chars = self.0.chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().chain(chars).collect())
+                .unwrap_or_default()
+        } else {
+            self.0.clone()
+        }
     }
 }
 
@@ -228,10 +247,22 @@ impl Facts {
         super::calendar::whole_days(self.seconds_alive)
     }
 
-    /// The name with parentheses, as in prose: `Config::parse()`.
+    /// The name with parentheses, as in a title: `Config::parse()`.
     #[must_use]
     pub fn display_name(&self) -> String {
         format!("{}()", self.qualified_name)
+    }
+
+    /// The name as it reads in a sentence: qualified if that is short enough to read aloud,
+    /// otherwise just the simple name, so a sentence never starts with a 70-character
+    /// identifier that the line wrapper has to break.
+    #[must_use]
+    pub fn prose_name(&self) -> String {
+        if self.qualified_name.chars().count() <= MAX_QUALIFIED_NAME_IN_PROSE {
+            self.display_name()
+        } else {
+            format!("{}()", self.name)
+        }
     }
 
     /// Whether its name carries the given trait.

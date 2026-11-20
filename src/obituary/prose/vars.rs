@@ -129,7 +129,7 @@ impl Vars {
     }
 
     fn set_identity(&mut self, facts: &Facts) {
-        self.set("name", facts.display_name());
+        self.set("name", facts.prose_name());
         self.set("plain_name", facts.name.clone());
         self.set("qname", facts.qualified_name.clone());
         self.set("path", facts.path.clone());
@@ -187,14 +187,14 @@ impl Vars {
     fn set_people_and_places(&mut self, facts: &Facts) {
         let parent = facts.birth.person.as_str();
         self.set("parent", parent);
-        self.set("parent_cap", capitalize(parent));
+        self.set("parent_cap", facts.birth.person.at_sentence_start());
         self.set("birth_id", facts.birth.short_id.clone());
         self.set("birth_date", facts.birth.moment.iso_date());
         self.set("birth_year", facts.birth.moment.year().to_string());
         if let Some(burial) = &facts.burial {
             let undertaker = burial.commit.person.as_str();
             self.set("undertaker", undertaker);
-            self.set("undertaker_cap", capitalize(undertaker));
+            self.set("undertaker_cap", burial.commit.person.at_sentence_start());
             self.set("death_id", burial.commit.short_id.clone());
             self.set("death_date", burial.commit.moment.iso_date());
             self.set("death_year", burial.commit.moment.year().to_string());
