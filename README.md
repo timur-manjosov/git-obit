@@ -1,5 +1,8 @@
 # git-obit
 
+[![CI](https://github.com/timur-manjosov/git-obit/actions/workflows/ci.yml/badge.svg)](https://github.com/timur-manjosov/git-obit/actions/workflows/ci.yml)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
+
 **Every codebase is a graveyard. `git obit` writes the obituaries.**
 
 `git obit` walks your repository's history, follows every function from birth to death at the
@@ -48,7 +51,7 @@ siblings, among them DecodeFormats().
 ## Install
 
 ```sh
-git clone https://github.com/OWNER/git-obit && cd git-obit
+git clone https://github.com/timur-manjosov/git-obit && cd git-obit
 cargo install --path .          # installs the `git-obit` binary into ~/.cargo/bin
 ```
 

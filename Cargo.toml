@@ -6,8 +6,7 @@ edition = "2024"
 rust-version = "1.90"
 description = "Obituaries for deleted code: a git subcommand that writes a dignified, slightly absurd death notice for every function your repository ever buried."
 license = "MIT OR Apache-2.0"
-# Placeholder until the repository is published; replaced with the real URL afterwards.
-repository = "https://github.com/OWNER/git-obit"
+repository = "https://github.com/timur-manjosov/git-obit"
 readme = "README.md"
 keywords = ["git", "tree-sitter", "obituary", "cli", "history"]
 categories = ["command-line-utilities", "development-tools"]
