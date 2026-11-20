@@ -110,6 +110,43 @@ impl Function {
     pub fn is_trivial(&self) -> bool {
         self.body_tokens < MIN_FINGERPRINT_TOKENS
     }
+
+    /// The signature with the function's own name cut out.
+    ///
+    /// A rename necessarily changes the signature text (`fn old()` → `fn new()`), but it is
+    /// not an *edit* of the signature. Comparing shapes tells the two apart.
+    ///
+    /// ```
+    /// use git_obit::extract::{extract, Language};
+    ///
+    /// let before = extract(Language::Rust, b"fn parse(x: u8) -> u8 { x }")?;
+    /// let after = extract(Language::Rust, b"fn parse_config(x: u8) -> u8 { x }")?;
+    /// assert_ne!(before.functions[0].signature, after.functions[0].signature);
+    /// assert_eq!(before.functions[0].signature_shape(), after.functions[0].signature_shape());
+    /// # Ok::<(), git_obit::extract::ExtractError>(())
+    /// ```
+    #[must_use]
+    pub fn signature_shape(&self) -> String {
+        let Some(start) = find_word(&self.signature, &self.name) else {
+            return self.signature.clone();
+        };
+        let (before, rest) = self.signature.split_at(start);
+        format!("{before}{}", &rest[self.name.len()..])
+    }
+}
+
+/// The byte offset of the first occurrence of `word` that is not part of a longer
+/// identifier (`parse` in `fn parse()`, but not in `fn reparse()`).
+fn find_word(haystack: &str, word: &str) -> Option<usize> {
+    let is_identifier_char = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+    haystack
+        .match_indices(word)
+        .map(|(start, _)| start)
+        .find(|&start| {
+            let before = haystack[..start].chars().next_back();
+            let after = haystack[start + word.len()..].chars().next();
+            !before.is_some_and(is_identifier_char) && !after.is_some_and(is_identifier_char)
+        })
 }
 
 /// Why a file version yielded no functions at all.
@@ -179,6 +216,36 @@ mod tests {
     fn line_span_counts_inclusively() {
         assert_eq!(LineSpan { start: 3, end: 3 }.len(), 1);
         assert_eq!(LineSpan { start: 3, end: 10 }.len(), 8);
+    }
+
+    fn function_with(name: &str, signature: &str) -> Function {
+        Function {
+            name: name.to_owned(),
+            qualified_name: name.to_owned(),
+            signature: signature.to_owned(),
+            lines: LineSpan { start: 1, end: 1 },
+            body_hash: BodyHash::of(""),
+            body_tokens: 0,
+        }
+    }
+
+    #[test]
+    fn signature_shape_cuts_only_the_whole_word_name() {
+        let shaped =
+            function_with("parse", "pub fn parse(reparse: bool) -> Parse").signature_shape();
+        assert_eq!(shaped, "pub fn (reparse: bool) -> Parse");
+    }
+
+    #[test]
+    fn signature_shape_works_when_the_name_is_in_the_middle_or_missing() {
+        assert_eq!(
+            function_with("put", "public void put(int x)").signature_shape(),
+            "public void (int x)"
+        );
+        assert_eq!(
+            function_with("ghost", "fn other()").signature_shape(),
+            "fn other()"
+        );
     }
 
     #[test]
