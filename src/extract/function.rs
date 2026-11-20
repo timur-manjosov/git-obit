@@ -165,8 +165,12 @@ pub enum SkipReason {
 pub enum ParseQuality {
     /// The syntax tree has no errors; the function list is complete.
     Clean,
-    /// tree-sitter recovered from syntax errors. Functions with intact nodes are listed,
-    /// but others may be missing, so *absence* proves nothing.
+    /// tree-sitter recovered from syntax errors, but every one of them lies inside the
+    /// body of a function that was extracted anyway (old Rust's `try!` macro is the
+    /// classic). No declaration can have been swallowed, so the list is believed complete.
+    LocalErrors,
+    /// tree-sitter recovered from syntax errors *between* functions. Functions with intact
+    /// nodes are listed, but others may be missing, so *absence* proves nothing.
     SyntaxErrors,
     /// The file was not parsed at all.
     Skipped(SkipReason),
@@ -176,7 +180,7 @@ impl ParseQuality {
     /// Whether a function missing from this parse can be believed to be really gone.
     #[must_use]
     pub fn is_trustworthy(self) -> bool {
-        self == Self::Clean
+        matches!(self, Self::Clean | Self::LocalErrors)
     }
 }
 
@@ -249,8 +253,9 @@ mod tests {
     }
 
     #[test]
-    fn only_clean_parses_are_trustworthy() {
+    fn only_parses_without_structural_damage_are_trustworthy() {
         assert!(ParseQuality::Clean.is_trustworthy());
+        assert!(ParseQuality::LocalErrors.is_trustworthy());
         assert!(!ParseQuality::SyntaxErrors.is_trustworthy());
         assert!(!ParseQuality::Skipped(SkipReason::Binary).is_trustworthy());
     }

@@ -138,8 +138,12 @@ inner function modifies the inner function only.
 * Blobs above 4 MiB are skipped; each parse has a wall-clock deadline (tree-sitter
   progress callback).
 * A tree with syntax errors is *usable*: functions whose own nodes are intact are still
-  extracted. The file is flagged `ParseQuality::SyntaxErrors`, and the lifecycle layer
-  treats such a version conservatively (§4, "untrusted versions").
+  extracted. The extractor then asks where the damage is. Errors **inside the body of an
+  extracted function** (`ParseQuality::LocalErrors`) cannot have swallowed a declaration,
+  so the function list is believed complete. Old Rust's `try!` macro is the classic: in
+  ripgrep's history it affected 463 of 2,471 parsed file versions, all local. Errors
+  **between** functions (`ParseQuality::SyntaxErrors`) may have swallowed one, and the
+  lifecycle layer treats such a version conservatively (§4, "untrusted versions").
 * Parse results are pure functions of `(language, bytes)`, so they are cached by blob
   OID: the same blob is never parsed twice within the cache budget.
 
@@ -232,8 +236,8 @@ reuses a dead name is a different function ("namesake"), and calling it Lazarus 
 poison the hall of fame. Delete-and-recreate of a *file* is covered: its functions die at
 the deletion and come back at the recreation.
 
-**Untrusted versions.** If the new parse of a file has syntax errors (or was skipped:
-binary, too large), it may legitimately *add* and *modify* functions but may not *kill*:
+**Untrusted versions.** If the new parse of a file has structural syntax errors (or was
+skipped: binary, too large), it may legitimately *add* and *modify* functions but may not *kill*:
 functions that merely vanished from an unreliable parse stay alive until a clean version
 or a file deletion settles the question. Otherwise one transient broken commit would
 produce a wave of deaths followed by a wave of fake resurrections. Cost: in a file the

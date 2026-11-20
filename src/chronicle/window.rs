@@ -1,0 +1,156 @@
+//! Turning a window of commits into parsed file updates, using all cores.
+//!
+//! Two parallel steps, then a hand-over: diff every commit of the window against its first
+//! parent; parse every distinct blob that the diffs mention and the cache does not know;
+//! finally attach the parse results to the changes, in commit order, for the sequential
+//! lifecycle replay.
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use rayon::prelude::*;
+
+use crate::extract::{Language, MAX_PARSE_BYTES, ParseQuality, ParsedFile, SkipReason, extract};
+use crate::history::{
+    ChangeKind, CommitId, DiffBase, FileChange, Horizon, PathFilter, Reader, Repository,
+};
+use crate::lifecycle::{FileState, FileUpdate};
+
+use super::cache::{ParseCache, ParseKey};
+use super::{ChronicleError, ReplayStats};
+
+/// Diffs and parses one window of the chain.
+///
+/// `first_index` is the chain position of `commits[0]`; the very first commit of a chain
+/// that does not reach a real root is compared against the empty tree.
+pub(super) fn prepare(
+    repository: &Repository,
+    commits: &[CommitId],
+    first_index: usize,
+    horizon: Horizon,
+    filter: &PathFilter,
+    cache: &mut ParseCache,
+    stats: &mut ReplayStats,
+) -> Result<Vec<Vec<FileUpdate>>, ChronicleError> {
+    let changes = diff_commits(repository, commits, first_index, horizon, filter)?;
+    let parses = parse_blobs(repository, &changes, cache, stats)?;
+    changes
+        .into_iter()
+        .map(|changes| changes.into_iter().map(|c| to_update(c, &parses)).collect())
+        .collect()
+}
+
+fn diff_commits(
+    repository: &Repository,
+    commits: &[CommitId],
+    first_index: usize,
+    horizon: Horizon,
+    filter: &PathFilter,
+) -> Result<Vec<Vec<FileChange>>, ChronicleError> {
+    commits
+        .par_iter()
+        .enumerate()
+        .map_init(
+            || repository.reader(),
+            |reader, (offset, &commit)| {
+                let imports_whole_tree = first_index + offset == 0 && horizon != Horizon::Root;
+                let base = if imports_whole_tree {
+                    DiffBase::EmptyTree
+                } else {
+                    DiffBase::FirstParent
+                };
+                reader.changes(commit, base, filter)
+            },
+        )
+        .collect::<Result<_, _>>()
+        .map_err(ChronicleError::from)
+}
+
+/// Parses every blob mentioned by `changes` that is not cached yet and returns the parse
+/// of *every* mentioned blob, cached or fresh.
+fn parse_blobs(
+    repository: &Repository,
+    changes: &[Vec<FileChange>],
+    cache: &mut ParseCache,
+    stats: &mut ReplayStats,
+) -> Result<HashMap<ParseKey, Arc<ParsedFile>>, ChronicleError> {
+    let mut seen = HashSet::new();
+    let mut available = HashMap::new();
+    let mut missing: Vec<ParseKey> = Vec::new();
+    for change in changes.iter().flatten() {
+        let Some(key) = parse_key(change) else {
+            continue;
+        };
+        stats.file_versions += 1;
+        if !seen.insert(key) {
+            continue;
+        }
+        match cache.get(&key) {
+            Some(cached) => {
+                available.insert(key, cached);
+            }
+            None => missing.push(key),
+        }
+    }
+
+    let fresh: Vec<(ParseKey, Arc<ParsedFile>)> = missing
+        .par_iter()
+        .map_init(
+            || repository.reader(),
+            |reader, &key| parse_blob(reader, key).map(|parsed| (key, parsed)),
+        )
+        .collect::<Result<_, _>>()?;
+
+    stats.blobs_parsed += fresh.len();
+    for (key, parsed) in fresh {
+        match parsed.quality {
+            ParseQuality::Clean => {}
+            ParseQuality::LocalErrors => stats.with_local_errors += 1,
+            ParseQuality::SyntaxErrors => stats.with_syntax_errors += 1,
+            ParseQuality::Skipped(_) => stats.skipped += 1,
+        }
+        cache.insert(key, Arc::clone(&parsed));
+        available.insert(key, parsed);
+    }
+    Ok(available)
+}
+
+fn parse_key(change: &FileChange) -> Option<ParseKey> {
+    Some((change.new_blob()?, Language::from_path(&change.path)?))
+}
+
+fn parse_blob(
+    reader: &Reader,
+    (blob, language): ParseKey,
+) -> Result<Arc<ParsedFile>, ChronicleError> {
+    // Ask for the size first: a vendored 80 MB file is not worth reading just to refuse it.
+    if reader.blob_size(blob)? > MAX_PARSE_BYTES as u64 {
+        return Ok(Arc::new(ParsedFile::skipped(
+            language,
+            SkipReason::TooLarge,
+        )));
+    }
+    let bytes = reader.read_blob(blob)?;
+    Ok(Arc::new(extract(language, &bytes)?))
+}
+
+fn to_update(
+    change: FileChange,
+    parses: &HashMap<ParseKey, Arc<ParsedFile>>,
+) -> Result<FileUpdate, ChronicleError> {
+    let state = match change.kind {
+        ChangeKind::Deleted { .. } => FileState::Deleted,
+        ChangeKind::Added { .. } | ChangeKind::Modified { .. } => {
+            let found = parse_key(&change)
+                .and_then(|key| parses.get(&key))
+                .ok_or_else(|| ChronicleError::MissingParse {
+                    path: change.path.clone(),
+                })?;
+            FileState::Present(Arc::clone(found))
+        }
+    };
+    Ok(FileUpdate {
+        path: change.path,
+        state,
+    })
+}

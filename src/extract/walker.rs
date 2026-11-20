@@ -99,6 +99,56 @@ pub fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// What the walk found.
+pub(super) struct Extraction {
+    pub(super) functions: Vec<Function>,
+    /// Whether an error node sits *outside* every extracted function, where a function
+    /// declaration could have been swallowed by tree-sitter's error recovery. Errors
+    /// inside function bodies (Rust 2015's `try!`, say) leave the function list intact.
+    pub(super) structural_damage: bool,
+}
+
+/// What entering a node pushed, so leaving it can undo exactly that.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Frame {
+    /// Nothing to undo.
+    Transparent,
+    /// A named scope was pushed.
+    Scope,
+    /// A function's name was pushed as a scope and we are now inside its extent.
+    Function,
+}
+
+#[derive(Default)]
+struct WalkState {
+    scopes: Vec<String>,
+    functions: Vec<Function>,
+    /// How many extracted functions enclose the current node.
+    function_depth: usize,
+    structural_damage: bool,
+}
+
+impl WalkState {
+    fn leave(&mut self, frame: Frame) {
+        match frame {
+            Frame::Transparent => {}
+            Frame::Scope => {
+                self.scopes.pop();
+            }
+            Frame::Function => {
+                self.scopes.pop();
+                self.function_depth = self.function_depth.saturating_sub(1);
+            }
+        }
+    }
+
+    fn note_error_node(&mut self, node: Node<'_>) {
+        if self.function_depth == 0 && (node.is_error() || node.is_missing()) {
+            self.structural_damage = true;
+        }
+    }
+}
+
 /// Finds all functions in the tree under `root`, in source order.
 ///
 /// The traversal is iterative on purpose: generated code can nest thousands of levels
@@ -108,25 +158,21 @@ pub(super) fn collect_functions(
     extractor: &dyn LanguageExtractor,
     root: Node<'_>,
     source: &[u8],
-) -> Vec<Function> {
-    let mut functions = Vec::new();
-    let mut scopes: Vec<String> = Vec::new();
-    // One entry per ancestor currently open: did it push a scope that must be popped
-    // when we climb back out?
-    let mut pushed_scope_stack: Vec<bool> = Vec::new();
+) -> Extraction {
+    let mut state = WalkState::default();
+    // One entry per ancestor currently open, to undo what entering it pushed.
+    let mut open_frames: Vec<Frame> = Vec::new();
     let mut cursor = root.walk();
 
     'walk: loop {
         let node = cursor.node();
-        let (pushed_scope, descend) = visit(extractor, node, source, &mut scopes, &mut functions);
+        let (frame, descend) = visit(extractor, node, source, &mut state);
 
         if descend && cursor.goto_first_child() {
-            pushed_scope_stack.push(pushed_scope);
+            open_frames.push(frame);
             continue 'walk;
         }
-        if pushed_scope {
-            scopes.pop();
-        }
+        state.leave(frame);
         loop {
             if cursor.goto_next_sibling() {
                 continue 'walk;
@@ -134,38 +180,51 @@ pub(super) fn collect_functions(
             if !cursor.goto_parent() {
                 break 'walk;
             }
-            if pushed_scope_stack.pop() == Some(true) {
-                scopes.pop();
+            if let Some(frame) = open_frames.pop() {
+                state.leave(frame);
             }
         }
     }
-    functions
+    Extraction {
+        functions: state.functions,
+        structural_damage: state.structural_damage,
+    }
 }
 
-/// Looks at one node. Returns whether a scope was pushed and whether to descend.
+/// Looks at one node. Returns what was pushed and whether to descend.
 fn visit(
     extractor: &dyn LanguageExtractor,
     node: Node<'_>,
     source: &[u8],
-    scopes: &mut Vec<String>,
-    functions: &mut Vec<Function>,
-) -> (bool, bool) {
+    state: &mut WalkState,
+) -> (Frame, bool) {
+    state.note_error_node(node);
     match extractor.classify(node, source) {
         NodeRole::Function(found) => {
             let descend = extractor.tracks_nested_functions();
             let name = found.name.clone();
-            functions.push(build_function(extractor, node, found, scopes, source));
+            let function = build_function(extractor, node, found, &state.scopes, source);
+            state.functions.push(function);
             if descend {
-                scopes.push(name);
+                state.scopes.push(name);
+                state.function_depth += 1;
+                (Frame::Function, true)
+            } else {
+                (Frame::Transparent, false)
             }
-            (descend, descend)
         }
         NodeRole::Scope(name) => {
-            scopes.push(name);
-            (true, true)
+            state.scopes.push(name);
+            (Frame::Scope, true)
         }
-        NodeRole::Other => (false, true),
-        NodeRole::Skip => (false, false),
+        NodeRole::Other => (Frame::Transparent, true),
+        NodeRole::Skip => {
+            // Pruned subtrees are not walked, so ask them about errors directly.
+            if state.function_depth == 0 && node.has_error() {
+                state.structural_damage = true;
+            }
+            (Frame::Transparent, false)
+        }
     }
 }
 

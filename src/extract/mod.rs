@@ -18,7 +18,9 @@
 //!
 //! Bad input is never an error. Binary files, files over [`MAX_PARSE_BYTES`] and parses
 //! that exceed their deadline come back as [`ParseQuality::Skipped`]; files with syntax
-//! errors are parsed on a best-effort basis and flagged [`ParseQuality::SyntaxErrors`].
+//! errors are parsed on a best-effort basis: errors confined to function bodies are flagged
+//! [`ParseQuality::LocalErrors`] (the function list is still believed complete), errors
+//! elsewhere [`ParseQuality::SyntaxErrors`] (a declaration may have been swallowed).
 //! Non-UTF-8 sources are transcoded first (see the `source` module for the rules).
 
 mod error;
@@ -92,14 +94,15 @@ pub fn extract_with(
     };
 
     let root = tree.root_node();
-    let quality = if root.has_error() {
-        ParseQuality::SyntaxErrors
-    } else {
-        ParseQuality::Clean
+    let extraction = walker::collect_functions(extractor, root, text.as_bytes());
+    let quality = match (root.has_error(), extraction.structural_damage) {
+        (false, _) => ParseQuality::Clean,
+        (true, false) => ParseQuality::LocalErrors,
+        (true, true) => ParseQuality::SyntaxErrors,
     };
     Ok(ParsedFile {
         language,
-        functions: walker::collect_functions(extractor, root, text.as_bytes()),
+        functions: extraction.functions,
         quality,
     })
 }

@@ -263,6 +263,23 @@ macro_rules! make { () => { fn from_macro() {} }; }
         assert!(file.functions.iter().any(|f| f.name == "good"));
     }
 
+    #[test]
+    fn rust_2015_try_macro_is_a_local_error_that_hides_no_function() {
+        // `try!` is a reserved word in modern Rust, so the grammar reports an error, but
+        // only inside the body: both functions are still found and trusted.
+        let file = parse("fn old() -> u8 { let x = try!(read()); x }\nfn fine() { 1; }");
+        assert_eq!(file.quality, ParseQuality::LocalErrors);
+        assert!(file.quality.is_trustworthy());
+        assert_eq!(file.functions.len(), 2);
+    }
+
+    #[test]
+    fn garbage_between_items_is_structural_damage() {
+        let file = parse("fn a() { 1; }\n)))\nfn b() { 2; }");
+        assert_eq!(file.quality, ParseQuality::SyntaxErrors);
+        assert!(!file.quality.is_trustworthy());
+    }
+
     // --- body hash normalization -------------------------------------------------
 
     fn hash_of(source: &str) -> super::super::BodyHash {

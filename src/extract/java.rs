@@ -182,8 +182,14 @@ mod tests {
     }
 
     #[test]
-    fn syntax_errors_are_flagged() {
+    fn errors_inside_a_method_are_local() {
         let file = parse("class A { void ok() { a(); } void bad( { } }");
+        assert_eq!(file.quality, ParseQuality::LocalErrors);
+    }
+
+    #[test]
+    fn garbage_between_members_is_structural_damage() {
+        let file = parse("class A { void ok() { a(); } @@@ ### void other() { b(); } }");
         assert_eq!(file.quality, ParseQuality::SyntaxErrors);
     }
 }

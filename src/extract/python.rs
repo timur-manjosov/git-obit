@@ -198,10 +198,19 @@ mod tests {
     }
 
     #[test]
-    fn syntax_errors_are_flagged_but_both_functions_survive() {
+    fn errors_inside_a_function_are_local() {
         let file = parse("def old(:\n    pass\n\ndef fine():\n    return 1\n");
+        assert_eq!(file.quality, ParseQuality::LocalErrors);
+        assert!(file.quality.is_trustworthy());
+        assert_eq!(file.functions.len(), 2);
+    }
+
+    #[test]
+    fn garbage_between_functions_is_structural_damage() {
+        let file = parse("def a():\n    pass\n\n)))\n\ndef b():\n    pass\n");
         assert_eq!(file.quality, ParseQuality::SyntaxErrors);
-        assert!(file.functions.iter().any(|f| f.name == "fine"));
+        assert!(!file.quality.is_trustworthy());
+        assert!(file.functions.iter().any(|f| f.name == "b"));
     }
 
     #[test]

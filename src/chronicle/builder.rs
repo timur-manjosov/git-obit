@@ -1,0 +1,102 @@
+use crate::extract::Language;
+use crate::history::{Horizon, PathFilter, Repository};
+use crate::lifecycle::{CommitIdx, Origin, Tracker};
+
+use super::cache::ParseCache;
+use super::{Chronicle, ChronicleError, ReplayStats, WINDOW_COMMITS, window};
+
+/// What to analyse.
+#[derive(Clone, Debug, Default)]
+pub struct Options {
+    /// Only look at the newest this-many commits of the first-parent chain.
+    ///
+    /// Functions already alive at the start of the window are recorded as inherited: their
+    /// birth is unknown.
+    pub max_commits: Option<usize>,
+    /// Only look at files matching one of these patterns (plain path prefixes or globs).
+    /// Empty means every file.
+    pub paths: Vec<String>,
+    /// Only look at these languages. Empty means all supported languages.
+    pub languages: Vec<Language>,
+}
+
+impl Options {
+    fn file_filter(&self) -> Result<PathFilter, ChronicleError> {
+        let languages: &[Language] = if self.languages.is_empty() {
+            &Language::ALL
+        } else {
+            &self.languages
+        };
+        let extensions = languages.iter().flat_map(|language| language.extensions());
+        Ok(PathFilter::new(extensions.copied(), &self.paths)?)
+    }
+}
+
+/// How far the replay has come; passed to the progress callback after every window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Progress {
+    /// Commits replayed so far.
+    pub commits_done: usize,
+    /// Commits to replay in total.
+    pub commits_total: usize,
+}
+
+/// Replays the first-parent history of `HEAD` and records the life of every function.
+///
+/// `on_progress` is called on the calling thread after each window of commits.
+///
+/// # Errors
+///
+/// [`ChronicleError::History`] if the repository cannot be read (including
+/// [`HistoryError::EmptyRepository`](crate::history::HistoryError::EmptyRepository)),
+/// [`ChronicleError::Extract`] if a grammar cannot be loaded.
+pub fn build(
+    repository: &Repository,
+    options: &Options,
+    on_progress: &mut dyn FnMut(Progress),
+) -> Result<Chronicle, ChronicleError> {
+    let chain = repository.first_parent_chain(options.max_commits)?;
+    let filter = options.file_filter()?;
+    let commits = repository.reader().commit_infos(&chain.commits)?;
+
+    let mut tracker = Tracker::new();
+    let mut cache = ParseCache::default();
+    let mut stats = ReplayStats {
+        commits: chain.commits.len(),
+        ..ReplayStats::default()
+    };
+
+    for (window_number, window_commits) in chain.commits.chunks(WINDOW_COMMITS).enumerate() {
+        let first_index = window_number * WINDOW_COMMITS;
+        let updates = window::prepare(
+            repository,
+            window_commits,
+            first_index,
+            chain.horizon,
+            &filter,
+            &mut cache,
+            &mut stats,
+        )?;
+        for (offset, updates) in updates.into_iter().enumerate() {
+            let index = first_index + offset;
+            let origin = if index == 0 && chain.horizon != Horizon::Root {
+                Origin::Inherited
+            } else {
+                Origin::Born
+            };
+            tracker.apply(CommitIdx::new(index), origin, updates);
+        }
+        on_progress(Progress {
+            commits_done: first_index + window_commits.len(),
+            commits_total: chain.commits.len(),
+        });
+    }
+
+    Ok(Chronicle::new(
+        repository.name(),
+        commits,
+        tracker.into_lives(),
+        chain.horizon,
+    )
+    .with_stats(stats))
+}

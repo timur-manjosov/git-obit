@@ -12,9 +12,11 @@
 // Builder-style helpers read best when they take their argument by value.
 #![allow(clippy::needless_pass_by_value)]
 
+use std::fmt::Write as _;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use tempfile::TempDir;
 
@@ -90,6 +92,37 @@ impl Commit {
     }
 }
 
+/// One commit for [`TestRepo::fast_import`]: cheap enough to create thousands.
+#[derive(Clone, Debug)]
+pub struct Import {
+    pub message: String,
+    /// Seconds since the epoch, UTC.
+    pub timestamp: i64,
+    pub files: Vec<(String, String)>,
+    pub deletes: Vec<String>,
+}
+
+impl Import {
+    pub fn new(message: &str, timestamp: i64) -> Self {
+        Self {
+            message: message.to_owned(),
+            timestamp,
+            files: Vec::new(),
+            deletes: Vec::new(),
+        }
+    }
+
+    pub fn write(mut self, path: &str, content: &str) -> Self {
+        self.files.push((path.to_owned(), content.to_owned()));
+        self
+    }
+
+    pub fn delete(mut self, path: &str) -> Self {
+        self.deletes.push(path.to_owned());
+        self
+    }
+}
+
 /// A repository in a temporary directory that disappears with the value.
 pub struct TestRepo {
     dir: TempDir,
@@ -129,6 +162,56 @@ impl TestRepo {
 
     pub fn head(&self) -> String {
         self.git(&["rev-parse", "HEAD"])
+    }
+
+    /// Creates a linear history on `main` with `git fast-import`, orders of magnitude faster
+    /// than one `git commit` per commit. Only for freshly initialized repositories.
+    pub fn fast_import(&self, author: Person, commits: &[Import]) {
+        let mut stream = String::new();
+        for (number, commit) in commits.iter().enumerate() {
+            let signature = format!(
+                "{} <{}> {} +0000",
+                author.name, author.email, commit.timestamp
+            );
+            write!(
+                stream,
+                "commit refs/heads/main\nmark :{}\nauthor {signature}\ncommitter {signature}\ndata {}\n{}\n",
+                number + 1,
+                commit.message.len(),
+                commit.message
+            )
+            .unwrap();
+            for (path, content) in &commit.files {
+                write!(
+                    stream,
+                    "M 100644 inline {path}\ndata {}\n{content}\n",
+                    content.len()
+                )
+                .unwrap();
+            }
+            for path in &commit.deletes {
+                writeln!(stream, "D {path}").unwrap();
+            }
+            stream.push('\n');
+        }
+        let mut child = Command::new("git")
+            .current_dir(self.path())
+            .args(["fast-import", "--quiet"])
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("git is installed");
+        child
+            .stdin
+            .take()
+            .expect("piped stdin")
+            .write_all(stream.as_bytes())
+            .unwrap();
+        assert!(
+            child.wait().expect("git finishes").success(),
+            "git fast-import failed"
+        );
     }
 
     /// Runs git with the default test identity.
