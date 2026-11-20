@@ -1,0 +1,13 @@
+---
+source: src/obituary/prose/tests.rs
+expression: text_of(&facts)
+---
+IN LOVING MEMORY OF
+
+parse_legacy_config() died of a perfectly natural refactoring on a quiet Thursday afternoon, at the age of 963 days, having weathered 412 commits and seven refactorings. Authored into existence by Alice Example (commit a1b2c3d), it made its living parsing legacy config.
+
+It was a function in demand: 14 modifications, with more waiting in the wings until the very end. It sat through one optimization, a performance of which it was quietly proud. Nobody was surprised when it came back after 417 days; nobody is surprised that it died again. Formerly known as parse() and parse_cfg(), it adopted its final name after a rebranding nobody asked for. It briefly graced a commit message in 2022: #88. It never recovered from the attention. It once stretched to 214 lines and was never accused of being concise. It lived in public, which is no way to live, and died there too.
+
+It was accompanied on its final journey by three others. It is survived by 11 siblings in src/config.rs, including its younger sister parse_config_v2(). Waiting for it on the other side: three siblings, among them parse_yaml().
+
+In lieu of flowers, please write tests.

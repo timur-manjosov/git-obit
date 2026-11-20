@@ -18,3 +18,5 @@ pub mod extract;
 pub mod lifecycle;
 
 pub mod chronicle;
+
+pub mod obituary;

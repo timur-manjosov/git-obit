@@ -1,0 +1,11 @@
+---
+source: src/obituary/prose/tests.rs
+expression: text
+---
+STILL WITH US
+
+parse_legacy_config() has been with us for 963 days, having weathered 412 commits and seven refactorings, and shows no sign of leaving. Authored into existence by Alice Example (commit a1b2c3d), it made its living parsing legacy config.
+
+It was a function in demand: 14 modifications, with more waiting in the wings until the very end. It sat through one optimization, a performance of which it was quietly proud. Nobody was surprised when it came back after 417 days; nobody is surprised that it died again. Formerly known as parse() and parse_cfg(), it adopted its final name after a rebranding nobody asked for. It briefly graced a commit message in 2022: #88. It never recovered from the attention. It once stretched to 214 lines and was never accused of being concise. It lived in public, which is no way to live, and died there too.
+
+No obituary will be written until further notice.

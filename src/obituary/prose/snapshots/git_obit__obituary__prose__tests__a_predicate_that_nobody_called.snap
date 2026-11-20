@@ -1,0 +1,13 @@
+---
+source: src/obituary/prose/tests.rs
+expression: text_of(&facts)
+---
+IN FOND REMEMBRANCE OF
+
+Stack::is_empty() went out of scope for good shortly after lunch on a Tuesday. It was 800 days old, having weathered 12 commits. Born to Alice Example in commit 1111111, it existed to settle one question only: "Is empty?"
+
+Nobody ever dared to change it. It died as it was born: unmodified. Nobody called it, nobody missed it, and in the end somebody noticed.
+
+It was the last of its line in src/config.rs.
+
+The family requests privacy, and a rebase.

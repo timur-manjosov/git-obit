@@ -1,0 +1,13 @@
+---
+source: src/obituary/prose/tests.rs
+expression: text_of(&facts)
+---
+IN LOVING MEMORY OF
+
+tmp_hack() was lost in a tragic workplace accident on Pi Day at an irrational hour, at the age of four hours, too soon for the next commit to notice. Born to Alice Example in commit 1111111, it kept itself busy being tmp_hack.
+
+No commit touched it: it was gone before anyone could. A mayfly among functions: it saw one sunrise, if that, and several code reviews, if it was lucky. The coroner ruled it an accident of the "tmp" variety: no foul play, only haste.
+
+It was the last of its line in src/config.rs.
+
+The family asks that all work in progress be committed with a proper message.

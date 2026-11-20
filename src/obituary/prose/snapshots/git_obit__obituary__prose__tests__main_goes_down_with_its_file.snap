@@ -1,0 +1,13 @@
+---
+source: src/obituary/prose/tests.rs
+expression: text_of(&facts)
+---
+REQUIESCAT IN PACE
+
+On a quiet Tuesday afternoon, main() went down with the house, at the age of 30 days, having lived through 12 commits. It was delivered by Alice Example in commit 1111111 and opened every door the program ever walked through.
+
+Nobody ever dared to change it. It died as it was born: unmodified. Every program it ever started began with it. It will be remembered as the first function, and the last one to leave.
+
+The file it lived in was deleted in the same commit: a demolition, not a death.
+
+Goodbye, world.
