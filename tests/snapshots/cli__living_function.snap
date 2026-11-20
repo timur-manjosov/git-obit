@@ -1,0 +1,25 @@
+---
+source: tests/cli.rs
+expression: out
+---
+────────────────────────────────────────────────────────────
+                    IN EXCELLENT HEALTH
+                     fn parse_config()
+              src/config.rs · born 2021-03-14
+────────────────────────────────────────────────────────────
+Reports of the death of parse_config() are premature: it is
+963 days old, after nine commits on the main line and going
+strong. Conceived by Alice Example in commit f24b457, it
+found its calling in parsing config.
+
+A single edit marked its otherwise uneventful life.
+Maintainers applied one bug fix, and the function thanked
+them by being fine. It briefly graced a commit message in
+2021: #88. It never recovered from the attention. A public
+figure to the end, it was widely called and rarely thanked.
+
+Status:    Alive and well
+Born:      2021-03-14 to Alice Example, in commit f24b457
+Residence: src/config.rs
+        Please do not send flowers. It is not dead.
+────────────────────────────────────────────────────────────

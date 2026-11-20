@@ -1,0 +1,57 @@
+---
+source: tests/cli.rs
+expression: out
+---
+────────────────────────────────────────────────────────────
+                    IN LOVING MEMORY OF
+                  fn parse_legacy_config()
+          src/config.rs · 2021-03-14 – 2023-11-02
+────────────────────────────────────────────────────────────
+We are sorry to report that parse_legacy_config() was
+dissolved with love into something cleaner at midday on
+a Thursday, aged 932 days, having weathered six commits.
+Conceived by Alice Example in commit f24b457, it dedicated
+its days to parsing legacy config.
+
+Nobody ever dared to change it. It died as it was born:
+unmodified. It was famously resurrected after 31 days, and
+lived on to fight another day. That day has now ended. A
+public figure to the end, it was widely called and rarely
+thanked. Everyone agreed it was a clean death. The diff was
+very tidy.
+
+Cause of death:  Refactoring (natural causes)
+Laid to rest by: Bob Example, in commit 37e1f14
+Last words:      "refactor: remove legacy config path again"
+
+It is survived by its only sibling in src/config.rs, its
+twin parse_config().
+   May it rest in peace, and may its tests rest in green.
+────────────────────────────────────────────────────────────
+
+────────────────────────────────────────────────────────────
+                    IN LOVING MEMORY OF
+                         fn old_c()
+        src/legacy/mod.rs · 2021-03-14 – 2022-05-20
+────────────────────────────────────────────────────────────
+Following 432 days of service, having outlasted five
+commits, old_c() exited with status 0 just before lunch on a
+Friday. Born to Alice Example in commit f24b457, it lived up
+to its name, as far as anyone could tell.
+
+Untouched since birth, it watched 432 days go by without a
+single modification. It was part of the public interface,
+which makes its passing, strictly speaking, a breaking
+change. It was forced into retirement with a deprecation
+notice and a modest pension of zero.
+
+Cause of death:  Forced into retirement
+Laid to rest by: Bob Example, in commit 3105f2c
+Last words:      "drop the legacy module"
+
+Its entire household, src/legacy/mod.rs, was demolished
+with it.
+   May it rest in peace, and may its tests rest in green.
+────────────────────────────────────────────────────────────
+
+Showing 2 of 6 deaths in story. Try --graveyard, --hall-of-fame or --census.

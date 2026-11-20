@@ -1,0 +1,41 @@
+---
+source: tests/cli.rs
+expression: out
+---
+════════════════════════════════════════════════════════════
+                    HALL OF FAME · story
+════════════════════════════════════════════════════════════
+
+★ The Elder · oldest function still alive
+  parse_config()  ·  963 days
+  src/config.rs  ·  born 2021-03-14
+  At 963 days, parse_config() is the senior citizen of this
+  codebase; please offer it your seat.
+
+★ The Mayfly · shortest life on record
+  scratch()  ·  two days
+  src/scratch.rs  ·  born 2021-10-02
+  scratch() lived for two days: a full career, compressed.
+
+★ Lazarus · most often risen from the dead
+  parse_legacy_config()  ·  1 resurrection
+  src/config.rs  ·  born 2021-03-14
+  With 1 resurrection, parse_legacy_config() is the
+  repository's most persistent resident.
+
+★ The Survivor · most edited function still alive
+  parse_config()  ·  1 modification
+  src/config.rs  ·  born 2021-03-14
+  Through 1 modification, parse_config() has persevered,
+  mostly out of stubbornness.
+
+★ Serial Undertaker · most functions laid to rest
+  Bob Example  ·  5 burials
+  Bob Example has buried 5 functions personally, each with a
+  short but sincere commit message.
+
+★ The Great Extinction · deadliest single commit
+  commit 3105f2c  ·  3 casualties
+  2022-05-20  ·  Bob Example  ·  "drop the legacy module"
+  3 functions fell in a single commit; the repository has
+  not been the same since.

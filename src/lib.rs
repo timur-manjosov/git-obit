@@ -20,3 +20,9 @@ pub mod lifecycle;
 pub mod chronicle;
 
 pub mod obituary;
+
+pub mod stats;
+
+pub mod render;
+
+pub mod cli;

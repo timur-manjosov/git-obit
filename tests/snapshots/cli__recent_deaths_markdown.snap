@@ -1,0 +1,25 @@
+---
+source: tests/cli.rs
+expression: out
+---
+## Recent deaths in story
+
+### In loving memory of `fn parse_legacy_config()`
+
+*src/config.rs · 2021-03-14 – 2023-11-02*
+
+We are sorry to report that parse\_legacy\_config() was dissolved with love into something cleaner at midday on a Thursday, aged 932 days, having weathered six commits. Conceived by Alice Example in commit f24b457, it dedicated its days to parsing legacy config.
+
+Nobody ever dared to change it. It died as it was born: unmodified. It was famously resurrected after 31 days, and lived on to fight another day. That day has now ended. A public figure to the end, it was widely called and rarely thanked. Everyone agreed it was a clean death. The diff was very tidy.
+
+| | |
+|---|---|
+| **Cause of death** | Refactoring (natural causes) |
+| **Laid to rest by** | Bob Example, in commit 37e1f14 |
+| **Last words** | "refactor: remove legacy config path again" |
+
+It is survived by its only sibling in src/config.rs, its twin parse\_config().
+
+> *May it rest in peace, and may its tests rest in green.*
+
+*1 of 6 deaths shown.*

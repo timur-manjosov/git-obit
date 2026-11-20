@@ -29,6 +29,12 @@ impl Seed {
         Self(xxh3_64(&bytes))
     }
 
+    /// Wraps 64 bits that were derived earlier (see [`value`](Self::value)).
+    #[must_use]
+    pub fn from_raw(value: u64) -> Self {
+        Self(value)
+    }
+
     /// The raw 64 bits (for display in JSON).
     #[must_use]
     pub fn value(self) -> u64 {

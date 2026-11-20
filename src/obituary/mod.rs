@@ -36,8 +36,12 @@ pub use facts::{
     ANONYMOUS_AUTHOR, Burial, CommitFacts, Facts, Fame, Kinfolk, Person, Relation, Relative,
     Settings, Visibility,
 };
-pub use names::{NameTraits, Role, Smell, analyze as analyze_name, tokenize as tokenize_name};
+pub use names::{
+    NameTraits, Role, Smell, analyze as analyze_name, similarity as name_similarity,
+    tokenize as tokenize_name,
+};
 pub use picker::Seed;
+pub use text::thousands;
 
 /// Last words longer than this many characters are cut with an ellipsis.
 const MAX_LAST_WORDS_CHARS: usize = 72;
@@ -72,6 +76,10 @@ pub struct Obituary {
     pub title: String,
     /// Place and lifetime: `src/config.rs · 2021-03-14 – 2023-11-02`.
     pub subtitle: String,
+    /// The file it lived in.
+    pub location: String,
+    /// When it lived: `2021-03-14 – 2023-11-02`, or `born 2021-03-14` if it is alive.
+    pub lifetime: String,
     /// Paragraphs above the ledger.
     pub lead: Vec<String>,
     /// The facts block.
@@ -128,6 +136,8 @@ pub fn from_facts(facts: Facts) -> Obituary {
         banner: draft.banner,
         title: title(&facts),
         subtitle: subtitle(&facts),
+        location: facts.path.clone(),
+        lifetime: lifetime(&facts),
         lead: draft.lead,
         ledger: ledger(&facts),
         kin: draft.kin,
@@ -155,18 +165,18 @@ fn title(facts: &Facts) -> String {
 }
 
 fn subtitle(facts: &Facts) -> String {
+    format!("{} · {}", facts.path, lifetime(facts))
+}
+
+fn lifetime(facts: &Facts) -> String {
     let born = facts.birth.moment.iso_date();
     let born = match facts.origin {
         Origin::Born => born,
         Origin::Inherited => format!("before {born}"),
     };
     match &facts.burial {
-        Some(burial) => format!(
-            "{} · {born} – {}",
-            facts.path,
-            burial.commit.moment.iso_date()
-        ),
-        None => format!("{} · born {born}", facts.path),
+        Some(burial) => format!("{born} – {}", burial.commit.moment.iso_date()),
+        None => format!("born {born}"),
     }
 }
 

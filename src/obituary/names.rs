@@ -165,15 +165,7 @@ const CONSTRUCTOR_WORDS: &[&str] = &["new", "default", "from", "with", "create"]
 const PREDICATE_WORDS: &[&str] = &[
     "is", "has", "can", "should", "will", "was", "does", "supports",
 ];
-const LEGACY_WORDS: &[&str] = &[
-    "legacy",
-    "old",
-    "deprecated",
-    "compat",
-    "obsolete",
-    "ancient",
-    "classic",
-];
+const LEGACY_WORDS: &[&str] = &["legacy"];
 const TEMPORARY_WORDS: &[&str] = &[
     "temp",
     "tmp",
@@ -331,7 +323,7 @@ fn smells_of(words: &[String]) -> BTreeSet<Smell> {
 /// similarity of their word sets. Used to pick the sibling that "looks most like" a
 /// function for the family section.
 #[must_use]
-pub(super) fn similarity(a: &[String], b: &[String]) -> f64 {
+pub fn similarity(a: &[String], b: &[String]) -> f64 {
     let left: BTreeSet<&String> = a.iter().collect();
     let right: BTreeSet<&String> = b.iter().collect();
     let union = left.union(&right).count();

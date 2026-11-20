@@ -94,6 +94,35 @@ impl Cause {
         }
     }
 
+    /// One short word for a headstone (at most eleven characters).
+    #[must_use]
+    pub fn epitaph(self) -> &'static str {
+        match self {
+            Self::Revert => "Reverted",
+            Self::Wip => "WIP",
+            Self::DeadCode => "Unused",
+            Self::Security => "Unsafe",
+            Self::Perf => "Outpaced",
+            Self::Refactoring => "Refactored",
+            Self::Fix => "Fixed",
+            Self::Rewrite => "Rewritten",
+            Self::Migration => "Migrated",
+            Self::Deprecation => "Retired",
+            Self::Cleanup => "Swept away",
+            Self::Rename => "Renamed?",
+            Self::Formatting => "Reformatted",
+            Self::Removal => "Removed",
+            Self::Merge => "Merged",
+            Self::Feature => "Displaced",
+            Self::Docs => "Documented",
+            Self::Tests => "Tested",
+            Self::Chore => "Chored",
+            Self::Demolition => "Demolished",
+            Self::MassExtinction => "Extinct",
+            Self::Unknown => "Unknown",
+        }
+    }
+
     /// Classifies a commit headline.
     ///
     /// ```
@@ -507,6 +536,37 @@ mod tests {
         ];
         let labels: std::collections::BTreeSet<_> = causes.iter().map(|c| c.label()).collect();
         assert_eq!(labels.len(), causes.len());
+    }
+
+    #[test]
+    fn epitaphs_fit_on_a_headstone() {
+        let all = [
+            Cause::Revert,
+            Cause::Wip,
+            Cause::DeadCode,
+            Cause::Security,
+            Cause::Perf,
+            Cause::Refactoring,
+            Cause::Fix,
+            Cause::Rewrite,
+            Cause::Migration,
+            Cause::Deprecation,
+            Cause::Cleanup,
+            Cause::Rename,
+            Cause::Formatting,
+            Cause::Removal,
+            Cause::Merge,
+            Cause::Feature,
+            Cause::Docs,
+            Cause::Tests,
+            Cause::Chore,
+            Cause::Demolition,
+            Cause::MassExtinction,
+            Cause::Unknown,
+        ];
+        for cause in all {
+            assert!(cause.epitaph().chars().count() <= 11, "{cause:?}");
+        }
     }
 
     #[test]

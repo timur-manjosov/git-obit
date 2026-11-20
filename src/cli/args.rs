@@ -1,0 +1,265 @@
+use std::path::PathBuf;
+
+use clap::{ArgGroup, Parser, ValueEnum};
+
+use crate::extract::Language;
+use crate::render::Format;
+
+/// `git obit`: obituaries for deleted code.
+///
+/// Walks the first-parent history of the current branch, follows every function through
+/// its life (birth, edits, renames, moves, death) and writes a dignified, slightly absurd
+/// obituary for each one that died.
+#[derive(Debug, Parser)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each bool is one independent command-line flag, not hidden state"
+)]
+#[command(
+    name = "git-obit",
+    version,
+    about = "Obituaries for deleted code",
+    after_help = "Run as `git obit` once the git-obit binary is on your PATH. \
+                  (`git obit --help` is intercepted by git, which looks for a man page: \
+                  use `git obit -h` or `git-obit --help`.)",
+    group(
+        ArgGroup::new("mode")
+            .args(["name", "graveyard", "hall_of_fame", "census"])
+            .multiple(false)
+    )
+)]
+pub struct Args {
+    /// Write the obituary of a specific function, by simple or qualified name. Finds
+    /// functions by their former names too. A function that is still alive gets a status
+    /// report instead.
+    #[arg(long, value_name = "NAME")]
+    pub name: Option<String>,
+
+    /// Draw the cemetery: headstones with names and dates, the oldest graves at the back.
+    #[arg(long)]
+    pub graveyard: bool,
+
+    /// Show the records: the oldest function, the shortest life, the most resurrections,
+    /// and the person who buried the most.
+    #[arg(long)]
+    pub hall_of_fame: bool,
+
+    /// Count the living and the dead: average age, births and deaths per month, causes.
+    #[arg(long)]
+    pub census: bool,
+
+    /// Only count deaths on or after this day (YYYY-MM-DD).
+    #[arg(long, value_name = "DATE")]
+    pub since: Option<String>,
+
+    /// Only count deaths on or before this day (YYYY-MM-DD).
+    #[arg(long, value_name = "DATE")]
+    pub until: Option<String>,
+
+    /// Only look at files matching this path prefix or glob (repeatable).
+    #[arg(long, value_name = "GLOB")]
+    pub path: Vec<String>,
+
+    /// Only look at these languages (comma-separated or repeated).
+    #[arg(long, value_enum, value_delimiter = ',', value_name = "LANG")]
+    pub lang: Vec<LanguageArg>,
+
+    /// Only replay the newest N commits of the first-parent chain. Functions that already
+    /// existed at the start of that window are recorded as inherited.
+    #[arg(long, value_name = "N", value_parser = positive_number)]
+    pub max_commits: Option<usize>,
+
+    /// Output format.
+    #[arg(long, value_enum, default_value_t = FormatArg::Terminal)]
+    pub format: FormatArg,
+
+    /// Replace every author name with "a developer".
+    #[arg(long)]
+    pub anonymous: bool,
+
+    /// How many obituaries or graves to show (default: 10 obituaries, 24 graves).
+    #[arg(short = 'n', long, value_name = "N", value_parser = positive_number)]
+    pub limit: Option<usize>,
+
+    /// When to use colour.
+    #[arg(long, value_enum, default_value_t = ColorArg::Auto, value_name = "WHEN")]
+    pub color: ColorArg,
+
+    /// The repository to read (any path inside it).
+    #[arg(short = 'C', long = "repo", value_name = "PATH", default_value = ".")]
+    pub repo: PathBuf,
+}
+
+/// A whole number of at least one, for `--limit` and `--max-commits`.
+fn positive_number(text: &str) -> Result<usize, String> {
+    match text.parse::<usize>() {
+        Ok(0) => Err("must be at least 1".to_owned()),
+        Ok(number) => Ok(number),
+        Err(_) => Err(format!("`{text}` is not a whole number")),
+    }
+}
+
+/// The languages of `--lang`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum LanguageArg {
+    /// Rust
+    Rust,
+    /// Python
+    Python,
+    /// Go
+    Go,
+    /// Java
+    Java,
+}
+
+impl From<LanguageArg> for Language {
+    fn from(arg: LanguageArg) -> Self {
+        match arg {
+            LanguageArg::Rust => Self::Rust,
+            LanguageArg::Python => Self::Python,
+            LanguageArg::Go => Self::Go,
+            LanguageArg::Java => Self::Java,
+        }
+    }
+}
+
+/// The formats of `--format`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum FormatArg {
+    /// Cards and tables for a terminal.
+    Terminal,
+    /// Markdown.
+    Markdown,
+    /// JSON with a versioned schema.
+    Json,
+}
+
+impl From<FormatArg> for Format {
+    fn from(arg: FormatArg) -> Self {
+        match arg {
+            FormatArg::Terminal => Self::Terminal,
+            FormatArg::Markdown => Self::Markdown,
+            FormatArg::Json => Self::Json,
+        }
+    }
+}
+
+/// The values of `--color`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum ColorArg {
+    /// Colour if stdout is a terminal and `NO_COLOR` is unset.
+    Auto,
+    /// Always colour.
+    Always,
+    /// Never colour.
+    Never,
+}
+
+/// What the user asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// The most recent deaths (the default).
+    RecentDeaths,
+    /// A specific function.
+    Name(String),
+    /// The cemetery.
+    Graveyard,
+    /// The records.
+    HallOfFame,
+    /// The demographics.
+    Census,
+}
+
+impl Args {
+    /// The selected mode; clap guarantees at most one was given.
+    #[must_use]
+    pub fn mode(&self) -> Mode {
+        if let Some(name) = &self.name {
+            Mode::Name(name.clone())
+        } else if self.graveyard {
+            Mode::Graveyard
+        } else if self.hall_of_fame {
+            Mode::HallOfFame
+        } else if self.census {
+            Mode::Census
+        } else {
+            Mode::RecentDeaths
+        }
+    }
+
+    /// The languages to look at; empty means all.
+    #[must_use]
+    pub fn languages(&self) -> Vec<Language> {
+        self.lang.iter().copied().map(Language::from).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(arguments: &[&str]) -> Result<Args, clap::Error> {
+        Args::try_parse_from(std::iter::once("git-obit").chain(arguments.iter().copied()))
+    }
+
+    #[test]
+    fn no_arguments_means_recent_deaths() {
+        assert_eq!(parse(&[]).unwrap().mode(), Mode::RecentDeaths);
+    }
+
+    #[test]
+    fn each_mode_flag_selects_its_mode() {
+        assert_eq!(parse(&["--graveyard"]).unwrap().mode(), Mode::Graveyard);
+        assert_eq!(parse(&["--hall-of-fame"]).unwrap().mode(), Mode::HallOfFame);
+        assert_eq!(parse(&["--census"]).unwrap().mode(), Mode::Census);
+        assert_eq!(
+            parse(&["--name", "parse"]).unwrap().mode(),
+            Mode::Name("parse".into())
+        );
+    }
+
+    #[test]
+    fn modes_are_mutually_exclusive() {
+        assert!(parse(&["--graveyard", "--census"]).is_err());
+        assert!(parse(&["--name", "x", "--hall-of-fame"]).is_err());
+    }
+
+    #[test]
+    fn filters_and_formats_parse() {
+        let args = parse(&[
+            "--since",
+            "2021-01-01",
+            "--until",
+            "2021-12-31",
+            "--path",
+            "src",
+            "--path",
+            "*.rs",
+            "--lang",
+            "rust,go",
+            "--max-commits",
+            "500",
+            "--format",
+            "json",
+            "--anonymous",
+            "-n",
+            "3",
+        ])
+        .unwrap();
+        assert_eq!(args.since.as_deref(), Some("2021-01-01"));
+        assert_eq!(args.path, ["src", "*.rs"]);
+        assert_eq!(args.languages(), [Language::Rust, Language::Go]);
+        assert_eq!(args.max_commits, Some(500));
+        assert_eq!(args.format, FormatArg::Json);
+        assert!(args.anonymous);
+        assert_eq!(args.limit, Some(3));
+    }
+
+    #[test]
+    fn nonsense_values_are_rejected_by_the_parser() {
+        assert!(parse(&["--max-commits", "0"]).is_err());
+        assert!(parse(&["--limit", "0"]).is_err());
+        assert!(parse(&["--format", "xml"]).is_err());
+        assert!(parse(&["--lang", "cobol"]).is_err());
+    }
+}

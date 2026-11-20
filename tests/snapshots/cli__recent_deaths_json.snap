@@ -1,0 +1,107 @@
+---
+source: tests/cli.rs
+expression: out
+---
+{
+  "schema_version": 1,
+  "tool": "git-obit",
+  "tool_version": "0.1.0",
+  "command": "obituaries",
+  "repository": {
+    "name": "story",
+    "history": "complete",
+    "commits_analyzed": 10
+  },
+  "total_deaths": 6,
+  "obituaries": [
+    {
+      "status": "deceased",
+      "function": {
+        "name": "parse_legacy_config",
+        "qualified_name": "parse_legacy_config",
+        "language": "rust",
+        "path": "src/config.rs",
+        "signature": "pub fn parse_legacy_config(input: &str) -> usize",
+        "visibility": "public",
+        "is_test": false
+      },
+      "born": {
+        "commit": "f24b457dcdb5698aa0e204010518468ad6c13758",
+        "short_commit": "f24b457",
+        "author": "Alice Example",
+        "date": "2021-03-14",
+        "inherited": false
+      },
+      "died": {
+        "commit": "37e1f144ed48329dbb49cc1537b1c31749ecf9c8",
+        "short_commit": "37e1f14",
+        "author": "Bob Example",
+        "date": "2023-11-02",
+        "headline": "refactor: remove legacy config path again",
+        "cause": {
+          "slug": "refactoring",
+          "label": "Refactoring (natural causes)"
+        },
+        "companions": 0,
+        "file_deleted": false
+      },
+      "age": {
+        "days": 932,
+        "seconds": 80524800,
+        "commits_survived": 6
+      },
+      "life": {
+        "modifications": 0,
+        "refactorings": 0,
+        "bug_fixes": 0,
+        "optimizations": 0,
+        "former_names": [],
+        "former_paths": [],
+        "resurrections": 1,
+        "peak_lines": 7,
+        "final_lines": 7
+      },
+      "family": {
+        "survivors": {
+          "total": 1,
+          "featured": [
+            {
+              "name": "parse_config",
+              "relation": "twin"
+            }
+          ]
+        },
+        "predeceased": {
+          "total": 0,
+          "featured": []
+        }
+      },
+      "text": {
+        "banner": "IN LOVING MEMORY OF",
+        "title": "fn parse_legacy_config()",
+        "subtitle": "src/config.rs · 2021-03-14 – 2023-11-02",
+        "paragraphs": [
+          "We are sorry to report that parse_legacy_config() was dissolved with love into something cleaner at midday on a Thursday, aged 932 days, having weathered six commits. Conceived by Alice Example in commit f24b457, it dedicated its days to parsing legacy config.",
+          "Nobody ever dared to change it. It died as it was born: unmodified. It was famously resurrected after 31 days, and lived on to fight another day. That day has now ended. A public figure to the end, it was widely called and rarely thanked. Everyone agreed it was a clean death. The diff was very tidy.",
+          "It is survived by its only sibling in src/config.rs, its twin parse_config()."
+        ],
+        "ledger": [
+          {
+            "label": "Cause of death",
+            "value": "Refactoring (natural causes)"
+          },
+          {
+            "label": "Laid to rest by",
+            "value": "Bob Example, in commit 37e1f14"
+          },
+          {
+            "label": "Last words",
+            "value": "\"refactor: remove legacy config path again\""
+          }
+        ],
+        "valediction": "May it rest in peace, and may its tests rest in green.",
+        "epigram": null
+      }
+    }
+  ]
+}

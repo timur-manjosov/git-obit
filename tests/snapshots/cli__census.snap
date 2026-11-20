@@ -1,0 +1,47 @@
+---
+source: tests/cli.rs
+expression: out
+---
+════════════════════════════════════════════════════════════
+             CENSUS OF STORY · as of 2023-11-02
+════════════════════════════════════════════════════════════
+
+Population               3 living, 6 deceased
+Residences               3 files with at least one resident
+Age of the living        963 days on average, 963 at the median
+Life expectancy          428 days
+Infant mortality         16.7% die within a week
+Most populous file       src/config.rs (1 residents)
+Deadliest file           src/legacy/mod.rs (3 casualties)
+
+Births and deaths per month (latest 24 of 33)
+  2021-12      0                         0                   
+  2022-01      0                         0                   
+  2022-02      0                         1 ██████            
+  2022-03      0                         0                   
+  2022-04      0                         0                   
+  2022-05      0                         3 ██████████████████
+  2022-06      0                         0                   
+  2022-07      0                         1 ██████            
+  2022-08      0                         0                   
+  2022-09      0                         0                   
+  2022-10      0                         0                   
+  2022-11      0                         0                   
+  2022-12      0                         0                   
+  2023-01      0                         0                   
+  2023-02      0                         0                   
+  2023-03      0                         0                   
+  2023-04      0                         0                   
+  2023-05      0                         0                   
+  2023-06      0                         0                   
+  2023-07      0                         0                   
+  2023-08      0                         0                   
+  2023-09      0                         0                   
+  2023-10      0                         0                   
+  2023-11      0                         1 ██████            
+
+Causes of death
+  Forced into retirement                         3 ██████████████████
+  Tragic workplace accident                      1 ██████            
+  Died of loneliness, never called               1 ██████            
+  Refactoring (natural causes)                   1 ██████

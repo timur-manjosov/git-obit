@@ -125,20 +125,32 @@ impl Import {
 
 /// A repository in a temporary directory that disappears with the value.
 pub struct TestRepo {
-    dir: TempDir,
+    /// Keeps the temporary directory alive; the repository lives in a fixed-name
+    /// subdirectory so that its name, which appears in output, is stable.
+    _guard: TempDir,
+    root: PathBuf,
 }
 
 impl TestRepo {
     pub fn new() -> Self {
+        Self::named("repo")
+    }
+
+    /// A repository whose directory (and therefore display name) is `name`.
+    pub fn named(name: &str) -> Self {
+        let guard = tempfile::tempdir().expect("temporary directory");
+        let root = guard.path().join(name);
+        fs::create_dir_all(&root).unwrap();
         let repo = Self {
-            dir: tempfile::tempdir().expect("temporary directory"),
+            _guard: guard,
+            root,
         };
         repo.git(&["init", "--quiet", "--initial-branch=main"]);
         repo
     }
 
     pub fn path(&self) -> &Path {
-        self.dir.path()
+        &self.root
     }
 
     /// Writes the files, stages everything, commits, and returns the full commit id.
@@ -276,4 +288,115 @@ pub fn shallow_clone(source: &TestRepo, depth: u32) -> (TempDir, PathBuf) {
         ],
     );
     (dir, target)
+}
+
+/// A Rust function with a body long enough to be recognizable across renames and moves;
+/// `tag` tells bodies apart.
+pub fn func(name: &str, tag: u32) -> String {
+    format!(
+        "pub fn {name}(input: &str) -> usize {{\n    let mut total = 0;\n    for part in input.split(',') {{\n        total += part.len() + {tag};\n    }}\n    total\n}}\n"
+    )
+}
+
+/// Several functions in one file.
+pub fn funcs(functions: &[(&str, u32)]) -> String {
+    functions
+        .iter()
+        .map(|(name, tag)| func(name, *tag))
+        .collect()
+}
+
+/// A small repository with a plot: a function born in 2021 that dies for the second time
+/// on 2023-11-02, a rename, a move, a death by neglect, a two-day mayfly, a demolished
+/// file and an issue-mentioning fix. Every id and date is fixed, so output is stable.
+pub fn story_repo() -> TestRepo {
+    let repo = TestRepo::named("story");
+    repo.commit(
+        Commit::new("initial import")
+            .by(ALICE)
+            .on("2021-03-14")
+            .write(
+                "src/config.rs",
+                funcs(&[
+                    ("parse_legacy_config", 1),
+                    ("parse_config", 2),
+                    ("parse_yaml", 5),
+                ]),
+            )
+            .write("src/util.rs", funcs(&[("helper", 3), ("temp_fix", 4)]))
+            .write(
+                "src/legacy/mod.rs",
+                funcs(&[("old_a", 6), ("old_b", 7), ("old_c", 8)]),
+            ),
+    );
+    repo.commit(
+        Commit::new("fix: crash on empty config (#88)")
+            .by(ALICE)
+            .on("2021-06-01")
+            .write(
+                "src/config.rs",
+                funcs(&[
+                    ("parse_legacy_config", 1),
+                    ("parse_config", 22),
+                    ("parse_yaml", 5),
+                ]),
+            ),
+    );
+    repo.commit(
+        Commit::new("rename helper to assist, move yaml parsing")
+            .by(BOB)
+            .on("2021-09-10")
+            .write("src/util.rs", funcs(&[("assist", 3), ("temp_fix", 4)]))
+            .write(
+                "src/config.rs",
+                funcs(&[("parse_legacy_config", 1), ("parse_config", 22)]),
+            )
+            .write("src/yaml.rs", func("parse_yaml", 5)),
+    );
+    repo.commit(
+        Commit::new("wip")
+            .by(CAROL)
+            .on("2021-10-02")
+            .write("src/scratch.rs", func("scratch", 9)),
+    );
+    repo.commit(
+        Commit::new("wip: tmp")
+            .by(CAROL)
+            .on("2021-10-04")
+            .delete("src/scratch.rs"),
+    );
+    repo.commit(
+        Commit::new("remove unused temp_fix")
+            .by(BOB)
+            .on("2022-02-14")
+            .write("src/util.rs", func("assist", 3)),
+    );
+    repo.commit(
+        Commit::new("drop the legacy module")
+            .by(BOB)
+            .on("2022-05-20")
+            .delete("src/legacy/mod.rs"),
+    );
+    repo.commit(
+        Commit::new("refactor: remove legacy config path, nobody uses this")
+            .by(ALICE)
+            .on("2022-07-01")
+            .write("src/config.rs", func("parse_config", 22)),
+    );
+    repo.commit(
+        Commit::new("oops: bring back the legacy config path")
+            .by(ALICE)
+            .on("2022-08-01")
+            .write(
+                "src/config.rs",
+                funcs(&[("parse_legacy_config", 1), ("parse_config", 22)]),
+            ),
+    );
+    repo.commit(
+        Commit::new("refactor: remove legacy config path again")
+            .by(BOB)
+            .on("2023-11-02")
+            .write("src/config.rs", func("parse_config", 22)),
+    );
+    repo
 }
