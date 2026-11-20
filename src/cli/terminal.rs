@@ -11,7 +11,7 @@ use super::args::ColorArg;
 /// The width used when stdout is not a terminal (pipes, files, CI logs).
 const DEFAULT_WIDTH: usize = 80;
 
-/// The terminal's width in columns, or [`DEFAULT_WIDTH`] if stdout is not a terminal.
+/// The terminal's width in columns, or 80 if stdout is not a terminal.
 #[must_use]
 pub fn width() -> usize {
     terminal_size::terminal_size_of(io::stdout())

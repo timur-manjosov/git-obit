@@ -39,6 +39,9 @@ cli ──► render ──► obituary ──► chronicle ──► lifecycle 
   commit *indices*. That makes the heart of the program testable without a repository
   and without a parser.
 * `chronicle` is the only place where the three meet.
+* `obituary` turns a life into facts and facts into prose; `stats` computes the hall of
+  fame, the census and the cemetery's plots; `render` lays reports out (terminal, Markdown,
+  JSON) and draws the cemetery; `cli` is `clap` arguments plus the program behind them.
 * Errors: library modules use `thiserror` enums; only the binary uses `anyhow`.
 
 ## 2. `history`: why gix, not git2
@@ -119,7 +122,7 @@ Per function the extractor records:
 | `qualified_name` | scope-qualified, e.g. `Config::parse_config`, `<Config as Display>::fmt`, `Config.parse` |
 | `signature` | text up to the body, whitespace collapsed |
 | `lines` | 1-based, inclusive |
-| `body_hash` | 128-bit hash of the **normalized token stream** of the body |
+| `body_hash` | 128-bit (xxh3) hash of the **normalized token stream** of the body |
 | `body_tokens` | token count of the body (used to gate rename detection) |
 
 **Normalization.** The body hash covers the tree *shape* and the text of every leaf
@@ -141,7 +144,7 @@ inner function modifies the inner function only.
   extracted. The extractor then asks where the damage is. Errors **inside the body of an
   extracted function** (`ParseQuality::LocalErrors`) cannot have swallowed a declaration,
   so the function list is believed complete. Old Rust's `try!` macro is the classic: in
-  ripgrep's history it affected 463 of 2,471 parsed file versions, all local. Errors
+  ripgrep's history 462 of 2,471 parsed file versions carry such local errors and exactly one has structural damage. Errors
   **between** functions (`ParseQuality::SyntaxErrors`) may have swallowed one, and the
   lifecycle layer treats such a version conservatively (§4, "untrusted versions").
 * Parse results are pure functions of `(language, bytes)`, so they are cached by blob
@@ -183,8 +186,10 @@ stateDiagram-v2
 
 ### 4.3 Invariants
 
-Written down so they can be tested (`lifecycle::invariants::check` is run by unit tests,
-by the end-to-end tests, and by a randomized replay test):
+Written down so they can be tested (`Tracker::check_invariants`, built on
+`lifecycle::invariants::check_lives`, runs after every commit of the scripted scenarios and
+of a seeded randomized replay, which also checks that the tracker's view of every trusted file
+equals the parse of that file):
 
 1. **Alive xor dead.** At every commit an identity is exactly one of unborn, alive or
    dead; never two. (Enforced by the type: `Life::events` alternates, and "alive" is
@@ -344,7 +349,20 @@ F = functions in a changed file, L = lives (functions ever seen).
 | Family facts at death | O(F) per death | ≤ 256 ids per death |
 | Obituaries | O(1) per rendered obituary after the replay | — |
 
-See the README for measured wall-clock times.
+### Measured
+
+Release build, AMD Ryzen 7 PRO 8840U (16 threads), warm cache:
+
+| Repository | First-parent commits | Wall time | Peak memory |
+|---|---:|---:|---:|
+| hugo (Go) | 9,748 | 5.3 s (32 s with one thread) | 203 MiB |
+| ripgrep (Rust) | 2,245 | 1.3 s | 169 MiB |
+| requests (Python) | 2,670 | 1.1 s | 123 MiB |
+| gson (Java) | 2,082 | 1.0 s | 95 MiB |
+
+On hugo, 23,020 file versions are parsed from 22,390 distinct blobs: the blob cache is not
+the main win (most blobs are unique), parallelism is. Memory is dominated by the parse
+results of the current window and the per-function life records, not by the cache.
 
 ## 9. Testing strategy
 

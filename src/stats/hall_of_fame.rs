@@ -340,15 +340,17 @@ fn serial_undertaker(chronicle: &Chronicle, window: &Window, settings: Settings)
     };
     let seed = Seed::from_parts([Title::SerialUndertaker.heading(), &key]);
     let funerals = plural(count, "function");
+    // `{Name}` opens a sentence; `{name}` sits inside one ("A true professional: a developer…").
     let citation = seed
         .slot("citation")
         .pick(&[
-            "{name} has lovingly laid {stat} to rest: never rushed, always tidy.",
-            "{name} has buried {stat} personally, each with a short but sincere commit message.",
+            "{Name} has lovingly laid {stat} to rest: never rushed, always tidy.",
+            "{Name} has buried {stat} personally, each with a short but sincere commit message.",
             "A true professional: {name} has presided over the funerals of {stat} and kept every one dignified.",
-            "{name} has seen {stat} out and not once forgotten the flowers.",
+            "{Name} has seen {stat} out and not once forgotten the flowers.",
         ])
-        .replace("{name}", &capitalize_first(&name))
+        .replace("{Name}", &capitalize_first(&name))
+        .replace("{name}", &name)
         .replace("{stat}", &funerals);
     Some(Honour {
         title: Title::SerialUndertaker,
@@ -408,4 +410,23 @@ fn capitalize_first(text: &str) -> String {
         .next()
         .map(|first| first.to_uppercase().chain(chars).collect())
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capitalizing_the_first_letter_only() {
+        assert_eq!(capitalize_first("a developer"), "A developer");
+        assert_eq!(capitalize_first("élan"), "Élan");
+        assert_eq!(capitalize_first(""), "");
+    }
+
+    #[test]
+    fn plurals_count_correctly() {
+        assert_eq!(plural(1, "function"), "1 function");
+        assert_eq!(plural(2, "function"), "2 functions");
+        assert_eq!(plural(1_500, "function"), "1,500 functions");
+    }
 }
