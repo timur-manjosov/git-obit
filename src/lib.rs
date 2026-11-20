@@ -10,3 +10,5 @@
 //! The crate is organized as a pipeline of small modules with strict one-way
 //! dependencies; see `docs/DESIGN.md` for the architecture and the lifecycle state
 //! machine.
+
+pub mod history;
