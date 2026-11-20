@@ -493,7 +493,7 @@ impl<'a> Composer<'a> {
         let kin: &Kinfolk = &self.facts.predeceased;
         let relative = kin.featured.first()?;
         let mut slot = self.slot("predeceased");
-        let extras = vec![("pre_relative", format!("{}()", relative.name))];
+        let extras = vec![("pre_relative", format!("{}()", simple_name(&relative.name)))];
         let predeceased_bank = if kin.total == 1 {
             bank::FAMILY_PREDECEASED_BY_ONE
         } else {
@@ -541,9 +541,15 @@ fn relative_vars(relative: &Relative, slot: &mut Slot) -> Vec<(&'static str, Str
         Relation::Twin => "twin".to_owned(),
     };
     vec![
-        ("relative", format!("{}()", relative.name)),
+        ("relative", format!("{}()", simple_name(&relative.name))),
         ("relation", relation),
     ]
+}
+
+/// The last segment of a qualified name: relatives live in the same file, so their scope
+/// adds length but not information (`DefaultTypeAdaptersTest.testX` becomes `testX`).
+fn simple_name(qualified: &str) -> &str {
+    qualified.rsplit([':', '.']).next().unwrap_or(qualified)
 }
 
 /// Which of "brother", "sister" and "sibling" to use: 2 in 5 each way, 1 in 5 neutral.

@@ -784,7 +784,7 @@ banks! {
         "{casualties_cap} perished in that one commit; this was less a death than a clearing of the forest.",
         "The commit claimed {casualties} in all, for which the author has so far offered no apology.",
         "A mass casualty event: {casualties} went down together.",
-        "It went down with {casualties} in one commit, the sort of day nobody wants to be on call for.",
+        "It was one of {casualties} lost in a single commit, the sort of day nobody wants to be on call for.",
     ];
 
     /// The whole file went. Placeholder: file.

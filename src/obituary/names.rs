@@ -294,7 +294,7 @@ fn doing_of(words: &[String], role: &Role) -> Option<String> {
         .filter(|word| !FILLER_WORDS.contains(word))
         .collect();
     Some(if object.is_empty() {
-        gerund.to_owned()
+        format!("{gerund} things")
     } else {
         format!("{gerund} {}", object.join(" "))
     })
@@ -363,7 +363,7 @@ mod tests {
             analyze("getUserName").doing.as_deref(),
             Some("fetching user name")
         );
-        assert_eq!(analyze("load").doing.as_deref(), Some("loading"));
+        assert_eq!(analyze("load").doing.as_deref(), Some("loading things"));
         assert_eq!(analyze("frobnicate_widgets").doing, None);
     }
 

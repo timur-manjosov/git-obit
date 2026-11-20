@@ -8,6 +8,6 @@ Renderer::render_page() died at a ripe old age during the post-lunch dip on a Tu
 
 With 63 modifications behind it, it was the Ship of Theseus of this codebase. A rewrite claimed it, as rewrites will.
 
-Left alone in src/config.rs is its older sibling Renderer::render_post(), now the last of the family.
+Left alone in src/config.rs is its older sibling render_post(), now the last of the family.
 
 The family requests privacy, and a rebase.

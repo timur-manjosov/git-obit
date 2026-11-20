@@ -344,6 +344,11 @@ impl Kinfolk {
             .sample
             .iter()
             .enumerate()
+            // A namesake (an earlier or later function with the very same name) is not
+            // family, and would otherwise always win on name similarity.
+            .filter(|&(_, &id)| {
+                chronicle.life(id).last_seen.qualified_name != life.last_seen.qualified_name
+            })
             .map(|(rank, &id)| {
                 let relative = chronicle.life(id);
                 let score = similarity(own_words, &analyze(&relative.last_seen.name).words);

@@ -133,7 +133,7 @@ impl Vars {
         self.set("plain_name", facts.name.clone());
         self.set("qname", facts.qualified_name.clone());
         self.set("path", facts.path.clone());
-        self.set("file", facts.path.clone());
+        self.set("file", display_file(&facts.path));
         self.set("lang", facts.language.name());
         self.set("peak_lines", thousands(u64::from(facts.peak_lines)));
         self.set("final_lines", thousands(u64::from(facts.final_lines)));
@@ -257,6 +257,19 @@ impl Vars {
     }
 }
 
+/// Paths longer than this are shortened to their file name in prose.
+const MAX_PATH_IN_PROSE: usize = 32;
+
+/// `src/config.rs` as is, but `gson/src/test/java/com/google/gson/Foo.java` as `Foo.java`:
+/// prose is read aloud, not parsed.
+fn display_file(path: &str) -> String {
+    if path.chars().count() <= MAX_PATH_IN_PROSE {
+        path.to_owned()
+    } else {
+        path.rsplit('/').next().unwrap_or(path).to_owned()
+    }
+}
+
 /// `never`, `once`, `twice`, `three times`, `14 times`.
 fn times(number: u32) -> String {
     match number {
@@ -270,6 +283,17 @@ fn times(number: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn long_paths_are_read_as_file_names() {
+        assert_eq!(display_file("src/config.rs"), "src/config.rs");
+        assert_eq!(
+            display_file(
+                "gson/src/test/java/com/google/gson/functional/DefaultTypeAdaptersTest.java"
+            ),
+            "DefaultTypeAdaptersTest.java"
+        );
+    }
 
     #[test]
     fn times_reads_naturally() {

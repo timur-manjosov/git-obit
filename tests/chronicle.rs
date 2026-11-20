@@ -591,3 +591,44 @@ fn progress_is_reported_per_window() {
             .all(|p| p.commits_total == WINDOW_COMMITS + 10)
     );
 }
+
+#[test]
+fn a_namesake_is_not_named_as_a_relative() {
+    use git_obit::obituary::{Settings, write};
+    let repo = TestRepo::new();
+    let siblings = |put_tag: u32| support::funcs(&[("put", put_tag), ("keep", 9), ("other", 10)]);
+    repo.commit(Commit::new("first put").write("a.rs", siblings(1)));
+    repo.commit(
+        Commit::new("drop put").write("a.rs", support::funcs(&[("keep", 9), ("other", 10)])),
+    );
+    repo.commit(Commit::new("a different put").write("a.rs", siblings(2)));
+    repo.commit(
+        Commit::new("drop it again").write("a.rs", support::funcs(&[("keep", 9), ("other", 10)])),
+    );
+
+    let chronicle = replay(&repo);
+    let second_put = chronicle
+        .lives()
+        .iter()
+        .filter(|life| life.last_seen.qualified_name == "put")
+        .nth(1)
+        .unwrap();
+    let obituary = write(&chronicle, second_put, Settings::default());
+
+    let names = obituary
+        .facts
+        .predeceased
+        .featured
+        .iter()
+        .chain(&obituary.facts.survivors.featured)
+        .map(|relative| relative.name.as_str());
+    assert!(
+        names.clone().all(|name| name != "put"),
+        "{:?}",
+        names.collect::<Vec<_>>()
+    );
+    assert!(
+        obituary.facts.survivors.total >= 2,
+        "keep and other are still alive"
+    );
+}
