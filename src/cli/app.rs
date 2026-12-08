@@ -5,7 +5,9 @@ use std::path::PathBuf;
 
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 
-use crate::chronicle::{self, Chronicle, ChronicleError, Options, Progress};
+use crate::chronicle::{
+    self, CacheSettings, Chronicle, ChronicleError, DEFAULT_CACHE_BYTES, Options, Progress,
+};
 use crate::extract::Language;
 use crate::history::{HistoryError, Horizon, Repository, resolve_pathspec};
 use crate::lifecycle::Life;
@@ -43,6 +45,9 @@ pub struct Output<'a> {
 /// [`CliError`] if the repository cannot be read, a date or `--name` is invalid, or the
 /// report cannot be written.
 pub fn run(args: &Args, output: &mut Output<'_>) -> Result<(), CliError> {
+    if args.clear_cache {
+        return clear_parse_cache(output);
+    }
     let window = Window::parse(args.since.as_deref(), args.until.as_deref())?;
     // Without `-C`, behave like any git subcommand: `GIT_DIR` first, then discovery from
     // the current directory. With `-C`, the user named the repository; that wins.
@@ -61,8 +66,12 @@ pub fn run(args: &Args, output: &mut Output<'_>) -> Result<(), CliError> {
         max_commits: args.max_commits,
         paths,
         languages: args.languages(),
+        cache: cache_settings(args, output)?,
     };
     let chronicle = replay(&repository, &options, output.show_progress)?;
+    for warning in chronicle.warnings() {
+        writeln!(output.diagnostics, "warning: {warning}")?;
+    }
     ensure_something_was_analysed(&chronicle, args)?;
     announce_incomplete_history(&chronicle, output)?;
 
@@ -112,6 +121,50 @@ fn replay(
             Err(error.into())
         }
     }
+}
+
+/// Where the parse cache lives and how large it may grow, unless `--no-cache`.
+fn cache_settings(args: &Args, output: &mut Output<'_>) -> Result<Option<CacheSettings>, CliError> {
+    if args.no_cache {
+        return Ok(None);
+    }
+    let Some(dir) = chronicle::default_cache_dir() else {
+        writeln!(
+            output.diagnostics,
+            "note: no cache directory found (set GIT_OBIT_CACHE_DIR to choose one); parsing everything"
+        )?;
+        return Ok(None);
+    };
+    let max_bytes = match std::env::var("GIT_OBIT_CACHE_MAX_MB") {
+        Ok(text) => text
+            .trim()
+            .parse::<u64>()
+            .map(|megabytes| megabytes.saturating_mul(1 << 20))
+            .map_err(|_| CliError::InvalidCacheSize { value: text })?,
+        Err(_) => DEFAULT_CACHE_BYTES,
+    };
+    Ok(Some(CacheSettings { dir, max_bytes }))
+}
+
+fn clear_parse_cache(output: &mut Output<'_>) -> Result<(), CliError> {
+    let Some(dir) = chronicle::default_cache_dir() else {
+        writeln!(
+            output.out,
+            "There is no cache directory, so there is nothing to clear."
+        )?;
+        return Ok(());
+    };
+    let freed = chronicle::clear_cache(&dir).map_err(|source| CliError::ClearCache {
+        dir: dir.clone(),
+        source,
+    })?;
+    writeln!(
+        output.out,
+        "Cleared the parse cache in {} ({:.1} MiB freed).",
+        dir.display(),
+        freed as f64 / f64::from(1 << 20)
+    )?;
+    Ok(())
 }
 
 /// An empty result must not read as "nobody died" when the truth is "there was nothing to

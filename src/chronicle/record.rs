@@ -11,9 +11,10 @@ pub struct ReplayStats {
     /// Distinct blobs that were actually parsed. `file_versions - blobs_parsed` versions
     /// were served from the cache or deduplicated within a window.
     pub blobs_parsed: usize,
-    /// Parsed blobs with syntax errors confined to function bodies.
+    /// Blobs (parsed now or read from the persistent cache) with syntax errors confined to
+    /// function bodies.
     pub with_local_errors: usize,
-    /// Parsed blobs with syntax errors between functions (deaths are deferred for these).
+    /// Blobs with syntax errors between functions (deaths are deferred for these).
     pub with_syntax_errors: usize,
     /// Blobs that were skipped (binary, too large, timed out).
     pub skipped: usize,
@@ -23,6 +24,14 @@ pub struct ReplayStats {
     /// Changed files in a supported language that were analysed (counted per commit,
     /// deletions included). Zero means there was nothing to analyse.
     pub analysed_file_changes: usize,
+    /// Parses served by the persistent cache instead of being parsed.
+    pub cache_hits: usize,
+    /// Parses written to the persistent cache.
+    pub cache_writes: usize,
+    /// Cache entries that failed to decode (damaged or foreign) and were removed.
+    pub cache_discarded: usize,
+    /// Cache reads or writes that failed with an I/O error.
+    pub cache_errors: usize,
 }
 
 /// The complete, replayed record: every commit on the first-parent chain and the whole
@@ -37,6 +46,7 @@ pub struct Chronicle {
     lives: Vec<Life>,
     horizon: Horizon,
     stats: ReplayStats,
+    warnings: Vec<String>,
 }
 
 impl Chronicle {
@@ -59,12 +69,25 @@ impl Chronicle {
             lives,
             horizon,
             stats,
+            warnings: Vec::new(),
         }
     }
 
     pub(super) fn with_stats(mut self, stats: ReplayStats) -> Self {
         self.stats = stats;
         self
+    }
+
+    pub(super) fn with_warnings(mut self, warnings: Vec<String>) -> Self {
+        self.warnings = warnings;
+        self
+    }
+
+    /// Problems that did not stop the replay but deserve a mention (an unusable cache
+    /// directory, say). The library never prints them; the caller decides.
+    #[must_use]
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     /// The repository's display name.

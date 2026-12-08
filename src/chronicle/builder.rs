@@ -2,7 +2,10 @@ use crate::extract::Language;
 use crate::history::{Horizon, PathFilter, Repository};
 use crate::lifecycle::{CommitIdx, Origin, Tracker};
 
+use std::sync::atomic::Ordering;
+
 use super::cache::ParseCache;
+use super::store::{CacheSettings, Store};
 use super::{Chronicle, ChronicleError, ReplayStats, WINDOW_COMMITS, window};
 
 /// What to analyse.
@@ -20,6 +23,9 @@ pub struct Options {
     pub paths: Vec<String>,
     /// Only look at these languages. Empty means all supported languages.
     pub languages: Vec<Language>,
+    /// Keep parse results on disk between runs. `None` (the default) parses everything
+    /// afresh; the output is the same either way.
+    pub cache: Option<CacheSettings>,
 }
 
 impl Options {
@@ -67,6 +73,18 @@ pub fn build(
     let filter = options.file_filter()?;
     let commits = repository.reader().commit_infos(&chain.commits)?;
 
+    let mut warnings = Vec::new();
+    let store = options.cache.as_ref().and_then(|settings| {
+        Store::open(&settings.dir)
+            .map_err(|error| {
+                warnings.push(format!(
+                    "the parse cache in {} cannot be used ({error}); parsing without it",
+                    settings.dir.display()
+                ));
+            })
+            .ok()
+    });
+
     let mut tracker = Tracker::new();
     let mut cache = ParseCache::default();
     let mut stats = ReplayStats {
@@ -82,7 +100,10 @@ pub fn build(
             first_index,
             chain.horizon,
             &filter,
-            &mut cache,
+            window::Caches {
+                memory: &mut cache,
+                disk: store.as_ref(),
+            },
             &mut stats,
         )?;
         for (offset, updates) in updates.into_iter().enumerate() {
@@ -100,11 +121,30 @@ pub fn build(
         });
     }
 
+    if let (Some(store), Some(settings)) = (&store, &options.cache) {
+        let counters = &store.counters;
+        stats.cache_hits = counters.hits.load(Ordering::Relaxed);
+        stats.cache_writes = counters.writes.load(Ordering::Relaxed);
+        stats.cache_discarded = counters.discarded.load(Ordering::Relaxed);
+        stats.cache_errors = counters.errors.load(Ordering::Relaxed);
+        if stats.cache_writes > 0 {
+            store.enforce_limit(settings.max_bytes);
+        }
+        if stats.cache_errors > 0 {
+            warnings.push(format!(
+                "{} parse cache operations in {} failed; those files were parsed instead",
+                stats.cache_errors,
+                settings.dir.display()
+            ));
+        }
+    }
+
     Ok(Chronicle::new(
         repository.name(),
         commits,
         tracker.into_lives(),
         chain.horizon,
     )
-    .with_stats(stats))
+    .with_stats(stats)
+    .with_warnings(warnings))
 }

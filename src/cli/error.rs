@@ -56,6 +56,23 @@ pub enum CliError {
     #[error("could not write the report")]
     Output(#[from] io::Error),
 
+    /// `GIT_OBIT_CACHE_MAX_MB` is not a number.
+    #[error("GIT_OBIT_CACHE_MAX_MB must be a whole number of megabytes, not `{value}`")]
+    InvalidCacheSize {
+        /// The value found.
+        value: String,
+    },
+
+    /// `--clear-cache` failed.
+    #[error("could not clear the parse cache in {}", dir.display())]
+    ClearCache {
+        /// The cache directory.
+        dir: std::path::PathBuf,
+        /// What went wrong.
+        #[source]
+        source: io::Error,
+    },
+
     /// `--name` matched nothing.
     #[error("no function called `{query}` has ever lived in this repository{}", did_you_mean(.suggestions))]
     NoSuchFunction {

@@ -25,10 +25,12 @@
 mod builder;
 mod cache;
 mod record;
+mod store;
 mod window;
 
 pub use builder::{Options, Progress, build};
 pub use record::{Chronicle, ReplayStats, SECONDS_PER_DAY};
+pub use store::{CacheSettings, DEFAULT_CACHE_BYTES, clear_cache, default_cache_dir};
 
 use crate::extract::ExtractError;
 use crate::history::HistoryError;

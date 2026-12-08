@@ -15,6 +15,10 @@ use crate::render::Format;
     clippy::struct_excessive_bools,
     reason = "each bool is one independent command-line flag, not hidden state"
 )]
+#[allow(
+    clippy::doc_markdown,
+    reason = "these comments are clap's --help text, where backticks would show literally"
+)]
 #[command(
     name = "git-obit",
     version,
@@ -87,6 +91,16 @@ pub struct Args {
         conflicts_with_all = ["census", "hall_of_fame"]
     )]
     pub limit: Option<usize>,
+
+    /// Do not read or write the parse cache (results are identical, only slower).
+    #[arg(long)]
+    pub no_cache: bool,
+
+    /// Delete the parse cache and exit. The cache lives in the operating system's cache
+    /// directory (override with GIT_OBIT_CACHE_DIR; size limit GIT_OBIT_CACHE_MAX_MB,
+    /// default 1024).
+    #[arg(long, exclusive = true)]
+    pub clear_cache: bool,
 
     /// When to use colour.
     #[arg(long, value_enum, default_value_t = ColorArg::Auto, value_name = "WHEN")]
