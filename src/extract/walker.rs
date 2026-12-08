@@ -323,5 +323,5 @@ fn hash_body(extractor: &dyn LanguageExtractor, body: Node<'_>, source: &[u8]) -
             hasher.update(&[NODE_CLOSE]);
         }
     }
-    (BodyHash::from_raw(hasher.digest128()), tokens)
+    (BodyHash::from_u128(hasher.digest128()), tokens)
 }

@@ -50,6 +50,14 @@ impl Language {
         }
     }
 
+    /// The language with this [`slug`](Self::slug), if any.
+    #[must_use]
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|language| language.slug() == slug)
+    }
+
     /// File extensions (lowercase, no dot) that belong to this language.
     #[must_use]
     pub fn extensions(self) -> &'static [&'static str] {
@@ -104,6 +112,14 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn slugs_round_trip() {
+        for language in Language::ALL {
+            assert_eq!(Language::from_slug(language.slug()), Some(language));
+        }
+        assert_eq!(Language::from_slug("cobol"), None);
     }
 
     #[test]

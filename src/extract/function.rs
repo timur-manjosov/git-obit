@@ -38,7 +38,10 @@ impl BodyHash {
         Self(xxh3_128(text.as_bytes()))
     }
 
-    pub(super) fn from_raw(raw: u128) -> Self {
+    /// Rebuilds a hash from its raw bits, as returned by [`as_u128`](Self::as_u128) (for
+    /// caches that store extraction results).
+    #[must_use]
+    pub fn from_u128(raw: u128) -> Self {
         Self(raw)
     }
 

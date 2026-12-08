@@ -24,6 +24,7 @@
 //! Non-UTF-8 sources are transcoded first (see the `source` module for the rules).
 
 mod error;
+mod fingerprint;
 mod function;
 mod go;
 mod java;
@@ -35,6 +36,7 @@ mod source;
 mod walker;
 
 pub use error::ExtractError;
+pub use fingerprint::fingerprint;
 pub use function::{
     BodyHash, Function, LineSpan, MIN_FINGERPRINT_TOKENS, ParseQuality, ParsedFile, SkipReason,
 };
