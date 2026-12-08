@@ -300,7 +300,7 @@ mod tests {
 
     #[test]
     fn no_events_no_months() {
-        assert!(fill_gaps(&BTreeMap::new()).is_empty());
+        assert_eq!(fill_gaps(&BTreeMap::new()), Vec::<MonthlyVitals>::new());
     }
 
     #[test]

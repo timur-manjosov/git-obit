@@ -354,7 +354,7 @@ fn deleting_a_file_kills_everything_in_it_together() {
 fn deleting_a_file_the_tracker_never_saw_is_harmless() {
     let mut replay = Replay::new();
     replay.commit(vec![deleted("never-parsed.rs")]);
-    assert!(replay.tracker.lives().is_empty());
+    assert_eq!(replay.tracker.lives(), []);
 }
 
 // --- rename and move -----------------------------------------------------------

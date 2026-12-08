@@ -348,7 +348,10 @@ macro_rules! make { () => { fn from_macro() {} }; }
 
     #[test]
     fn empty_and_whitespace_only_files_have_no_functions() {
-        assert!(parse("").functions.is_empty());
-        assert!(parse("\n\n   \n").functions.is_empty());
+        assert_eq!(parse("").functions, Vec::<crate::extract::Function>::new());
+        assert_eq!(
+            parse("\n\n   \n").functions,
+            Vec::<crate::extract::Function>::new()
+        );
     }
 }

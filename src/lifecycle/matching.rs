@@ -621,7 +621,7 @@ mod tests {
             function_with_signature("put", "four", "void put(char x)"),
         ];
         let matching = match_commit_exact(&[input("A.java", &old, &new, true)]);
-        assert!(matching.pairs.is_empty());
+        assert_eq!(matching.pairs, Vec::<Pair>::new());
         assert_eq!(matching.dead.len(), 2);
         assert_eq!(matching.born.len(), 2);
     }
@@ -656,7 +656,7 @@ mod tests {
         let old = [function("get_x", "self.x"), function("get_y", "self.x")];
         let new = [function("x", "self.x")];
         let matching = match_commit_exact(&[input("f.rs", &old, &new, true)]);
-        assert!(matching.pairs.is_empty());
+        assert_eq!(matching.pairs, Vec::<Pair>::new());
 
         // Same trivial body in another file: not believable either.
         let old = [function("get_x", "self.x")];
@@ -665,7 +665,7 @@ mod tests {
             input("a.rs", &old, &[], true),
             input("b.rs", &[], &new, true),
         ]);
-        assert!(matching.pairs.is_empty());
+        assert_eq!(matching.pairs, Vec::<Pair>::new());
     }
 
     #[test]
@@ -703,7 +703,7 @@ mod tests {
             input("c.rs", &[], &new, true),
             input("d.rs", &[], &two_new, true),
         ]);
-        assert!(ambiguous.pairs.is_empty());
+        assert_eq!(ambiguous.pairs, Vec::<Pair>::new());
     }
 
     #[test]
@@ -764,7 +764,7 @@ mod tests {
             input("old.rs", &old, &[], true),
             input("new.rs", &[], &new, true),
         ]);
-        assert!(matching.pairs.is_empty());
+        assert_eq!(matching.pairs, Vec::<Pair>::new());
         assert_eq!((matching.dead.len(), matching.born.len()), (1, 1));
     }
 
@@ -774,7 +774,7 @@ mod tests {
         let new = [function("a", LONG)];
         let matching = match_commit_exact(&[input("f.rs", &old, &new, false)]);
         assert_eq!(matching.held, [(0, 1)]);
-        assert!(matching.dead.is_empty());
+        assert_eq!(matching.dead, Vec::<(usize, usize)>::new());
     }
 
     #[test]
@@ -785,7 +785,7 @@ mod tests {
             input("a.rs", &old, &[], false),
             input("b.rs", &[], &new, true),
         ]);
-        assert!(matching.pairs.is_empty());
+        assert_eq!(matching.pairs, Vec::<Pair>::new());
         assert_eq!(matching.held, [(0, 0)]);
         assert_eq!(matching.born, [(1, 0)]);
     }
@@ -819,7 +819,7 @@ mod tests {
         let old = [function("load_config", &statements(12, None))];
         let new = [function("read_settings", &statements(12, Some(3)))];
         let exact = match_commit(&[input("f.rs", &old, &new, true)], false);
-        assert!(exact.pairs.is_empty());
+        assert_eq!(exact.pairs, Vec::<Pair>::new());
         let fuzzy = match_commit(&[input("f.rs", &old, &new, true)], true);
         assert_eq!(
             fuzzy.pairs,
@@ -840,7 +840,7 @@ mod tests {
             function("read_options", &statements(12, Some(4))),
         ];
         let matching = match_commit(&[input("f.rs", &old, &new, true)], true);
-        assert!(matching.pairs.is_empty());
+        assert_eq!(matching.pairs, Vec::<Pair>::new());
         assert_eq!(matching.born.len(), 2);
     }
 
@@ -853,19 +853,17 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" ");
         let new = [function("b_long_name", &other)];
-        assert!(
-            match_commit(&[input("f.rs", &old, &new, true)], true)
-                .pairs
-                .is_empty()
+        assert_eq!(
+            match_commit(&[input("f.rs", &old, &new, true)], true).pairs,
+            Vec::<Pair>::new()
         );
 
         // Too small to tell.
         let old = [function("tiny_a", "let x = compute ( y , 1 ) ; x")];
         let new = [function("tiny_b", "let x = compute ( y , 2 ) ; x")];
-        assert!(
-            match_commit(&[input("f.rs", &old, &new, true)], true)
-                .pairs
-                .is_empty()
+        assert_eq!(
+            match_commit(&[input("f.rs", &old, &new, true)], true).pairs,
+            Vec::<Pair>::new()
         );
 
         // In files that exchanged nothing else.
@@ -878,7 +876,7 @@ mod tests {
             ],
             true,
         );
-        assert!(matching.pairs.is_empty());
+        assert_eq!(matching.pairs, Vec::<Pair>::new());
     }
 
     #[test]
@@ -927,7 +925,7 @@ mod tests {
         // 71 × 71 candidates exceed the comparison budget: nothing is paired by similarity.
         let (old, new) = crowd(70);
         let matching = match_commit(&[input("f.rs", &old, &new, true)], true);
-        assert!(matching.pairs.is_empty());
+        assert_eq!(matching.pairs, Vec::<Pair>::new());
     }
 
     #[test]

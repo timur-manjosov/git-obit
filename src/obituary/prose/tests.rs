@@ -443,7 +443,7 @@ fn living_functions_get_a_status_report_not_an_obituary() {
     let text = draft.lead.join("\n\n");
     assert!(text.contains("parse_legacy_config()"));
     assert!(!draft.banner.contains("MEMORY"));
-    assert!(draft.kin.is_empty());
+    assert_eq!(draft.kin, Vec::<String>::new());
     assert_well_formed(&text, "living");
 }
 

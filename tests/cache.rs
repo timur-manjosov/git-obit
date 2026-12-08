@@ -118,7 +118,7 @@ fn a_warm_replay_parses_nothing() {
     assert_eq!(warm.stats().blobs_parsed, 0);
     assert_eq!(warm.stats().cache_hits, cold.stats().blobs_parsed);
     assert_eq!(warm.lives(), cold.lives());
-    assert!(warm.warnings().is_empty());
+    assert_eq!(warm.warnings(), [] as [String; 0]);
 }
 
 #[test]
@@ -198,7 +198,7 @@ fn clear_cache_removes_the_cache() {
     let repo = story_repo();
     let cache = tempfile::tempdir().unwrap();
     everything(repo.path(), cache.path(), &[]);
-    assert!(!entries(cache.path()).is_empty());
+    assert_ne!(entries(cache.path()), Vec::<PathBuf>::new());
     Command::cargo_bin("git-obit")
         .unwrap()
         .arg("--clear-cache")
@@ -206,7 +206,7 @@ fn clear_cache_removes_the_cache() {
         .assert()
         .success()
         .stdout(predicate::str::contains("Cleared the parse cache"));
-    assert!(entries(cache.path()).is_empty());
+    assert_eq!(entries(cache.path()), Vec::<PathBuf>::new());
 }
 
 #[test]

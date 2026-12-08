@@ -127,7 +127,7 @@ mod tests {
     fn binary_content_is_skipped_not_parsed() {
         let file = extract(Language::Rust, b"\x7fELF\x00\x01\x02\x03 fn main() {}").unwrap();
         assert_eq!(file.quality, ParseQuality::Skipped(SkipReason::Binary));
-        assert!(file.functions.is_empty());
+        assert_eq!(file.functions, Vec::<Function>::new());
     }
 
     #[test]
