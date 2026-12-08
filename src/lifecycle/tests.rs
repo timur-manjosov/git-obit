@@ -475,13 +475,13 @@ fn an_edited_function_in_a_different_file_without_evidence_is_a_new_function() {
     ]);
 
     assert_eq!(replay.lives_named("edited").len(), 2);
-    assert!(
+    assert_eq!(
         replay
             .lives_named("edited")
             .iter()
             .filter(|l| l.is_alive())
-            .count()
-            == 1
+            .count(),
+        1
     );
 }
 
