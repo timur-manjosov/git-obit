@@ -161,13 +161,21 @@ fn empty_tree_base_imports_everything_even_for_a_commit_with_a_parent() {
 fn mode_only_changes_and_symlinks_are_not_changes() {
     let repo = TestRepo::new();
     repo.commit(Commit::new("setup").write("a.rs", "fn a() {}"));
-    std::fs::set_permissions(
-        repo.path().join("a.rs"),
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .unwrap();
-    std::os::unix::fs::symlink("a.rs", repo.path().join("link.rs")).unwrap();
-    let commit = repo.commit(Commit::new("chmod and symlink"));
+    // Staged through the index rather than the file system, so that the test means the
+    // same on Windows, where neither the executable bit nor symlinks exist by default.
+    repo.git(&["update-index", "--chmod=+x", "a.rs"]);
+    std::fs::write(repo.path().join("link-target"), "a.rs").unwrap();
+    let target = repo.git(&["hash-object", "-w", "link-target"]);
+    std::fs::remove_file(repo.path().join("link-target")).unwrap();
+    let entry = format!("120000,{target},link.rs");
+    repo.git(&["update-index", "--add", "--cacheinfo", &entry]);
+    repo.git(&["commit", "--quiet", "-m", "chmod and symlink"]);
+    let commit = repo.head();
+    assert_eq!(
+        repo.git(&["ls-tree", "HEAD"]).lines().count(),
+        2,
+        "the commit holds the executable file and the symlink"
+    );
 
     let changes = Repository::open(repo.path())
         .unwrap()
