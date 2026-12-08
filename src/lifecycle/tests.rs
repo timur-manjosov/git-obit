@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crate::extract::{
-    BodyHash, Function, Language, LineSpan, ParseQuality, ParsedFile, SkipReason,
+    BodyHash, BodySketch, Function, Language, LineSpan, ParseQuality, ParsedFile, SkipReason,
 };
 
 use super::*;
@@ -46,6 +46,7 @@ fn function_with_signature(
         },
         body_hash: BodyHash::of(body),
         body_tokens: u32::try_from(body.split_whitespace().count()).unwrap(),
+        body_sketch: BodySketch::of_tokens(body.split_whitespace().map(str::as_bytes)),
     }
 }
 
@@ -353,7 +354,7 @@ fn deleting_a_file_kills_everything_in_it_together() {
 fn deleting_a_file_the_tracker_never_saw_is_harmless() {
     let mut replay = Replay::new();
     replay.commit(vec![deleted("never-parsed.rs")]);
-    assert!(replay.tracker.lives().is_empty());
+    assert_eq!(replay.tracker.lives(), []);
 }
 
 // --- rename and move -----------------------------------------------------------
@@ -475,13 +476,13 @@ fn an_edited_function_in_a_different_file_without_evidence_is_a_new_function() {
     ]);
 
     assert_eq!(replay.lives_named("edited").len(), 2);
-    assert!(
+    assert_eq!(
         replay
             .lives_named("edited")
             .iter()
             .filter(|l| l.is_alive())
-            .count()
-            == 1
+            .count(),
+        1
     );
 }
 

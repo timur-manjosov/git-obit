@@ -156,7 +156,7 @@ mod tests {
     #[test]
     fn placeholders_lists_keys_in_order() {
         assert_eq!(placeholders("{a} and {b}, {a}"), ["a", "b", "a"]);
-        assert!(placeholders("plain").is_empty());
+        assert_eq!(placeholders("plain"), Vec::<&str>::new());
     }
 
     #[test]

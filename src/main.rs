@@ -30,7 +30,8 @@ fn try_main() -> anyhow::Result<()> {
 
     let stdout = io::stdout();
     let mut out = anstream::AutoStream::new(stdout.lock(), choice);
-    let mut diagnostics = anstream::AutoStream::auto(io::stderr().lock());
+    // Not locked for the whole run: see `diagnostics`.
+    let mut diagnostics = cli::terminal::diagnostics();
     let mut output = Output {
         out: &mut out,
         diagnostics: &mut diagnostics,

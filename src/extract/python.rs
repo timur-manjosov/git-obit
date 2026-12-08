@@ -7,7 +7,9 @@
 use tree_sitter::Node;
 
 use super::Language;
-use super::walker::{FunctionNode, LanguageExtractor, NodeRole, is_comment, node_text};
+use super::walker::{
+    FunctionNode, LanguageExtractor, NodeRole, is_comment, is_comment_kind, node_text,
+};
 
 /// Reads Python source.
 #[derive(Debug, Clone, Copy, Default)]
@@ -30,8 +32,8 @@ impl LanguageExtractor for PythonExtractor {
         &["function_definition"]
     }
 
-    fn classify<'tree>(&self, node: Node<'tree>, source: &[u8]) -> NodeRole<'tree> {
-        match node.kind() {
+    fn classify<'tree>(&self, node: Node<'tree>, kind: &str, source: &[u8]) -> NodeRole<'tree> {
+        match kind {
             "function_definition" => {
                 function(node, source).map_or(NodeRole::Other, NodeRole::Function)
             }
@@ -45,8 +47,10 @@ impl LanguageExtractor for PythonExtractor {
         }
     }
 
-    fn is_ignorable(&self, node: Node<'_>, _source: &[u8]) -> bool {
-        is_comment(node) || node.kind() == ";" || is_docstring(node)
+    fn is_ignorable(&self, node: Node<'_>, kind: &str, _source: &[u8]) -> bool {
+        is_comment_kind(node, kind)
+            || kind == ";"
+            || (kind == "expression_statement" && is_docstring(node))
     }
 }
 

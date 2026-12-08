@@ -30,5 +30,5 @@ mod repository;
 pub use change::{ChangeKind, DiffBase, FileChange};
 pub use commit::{Author, BlobId, CommitId, CommitInfo, CommitTime, SHORT_ID_LEN};
 pub use error::HistoryError;
-pub use filter::PathFilter;
-pub use repository::{Chain, Horizon, Reader, Repository};
+pub use filter::{PathFilter, Verdict, resolve_pathspec};
+pub use repository::{Chain, ChangeSet, Horizon, Reader, Repository, Revisions};

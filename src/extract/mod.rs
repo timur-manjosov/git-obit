@@ -23,7 +23,9 @@
 //! elsewhere [`ParseQuality::SyntaxErrors`] (a declaration may have been swallowed).
 //! Non-UTF-8 sources are transcoded first (see the `source` module for the rules).
 
+mod ecmascript;
 mod error;
+mod fingerprint;
 mod function;
 mod go;
 mod java;
@@ -34,9 +36,12 @@ mod rust;
 mod source;
 mod walker;
 
+pub use ecmascript::{JavaScriptExtractor, TsxExtractor, TypeScriptExtractor, looks_generated};
 pub use error::ExtractError;
+pub use fingerprint::fingerprint;
 pub use function::{
-    BodyHash, Function, LineSpan, MIN_FINGERPRINT_TOKENS, ParseQuality, ParsedFile, SkipReason,
+    BodyHash, BodySketch, Function, LineSpan, MIN_FINGERPRINT_TOKENS, MIN_SKETCH_TOKENS,
+    ParseQuality, ParsedFile, SKETCH_SIZE, SkipReason,
 };
 pub use go::GoExtractor;
 pub use java::JavaExtractor;
@@ -44,7 +49,8 @@ pub use language::Language;
 pub use python::PythonExtractor;
 pub use rust::RustExtractor;
 pub use walker::{
-    FunctionNode, LanguageExtractor, NodeRole, collapse_whitespace, is_comment, node_text,
+    FunctionNode, LanguageExtractor, NodeRole, collapse_whitespace, is_comment, is_comment_kind,
+    node_text,
 };
 
 /// Files larger than this are not parsed. Source files that big are generated or vendored
@@ -59,6 +65,9 @@ pub fn extractor_for(language: Language) -> &'static dyn LanguageExtractor {
         Language::Python => &PythonExtractor,
         Language::Go => &GoExtractor,
         Language::Java => &JavaExtractor,
+        Language::JavaScript => &JavaScriptExtractor,
+        Language::TypeScript => &TypeScriptExtractor,
+        Language::Tsx => &TsxExtractor,
     }
 }
 
@@ -89,6 +98,9 @@ pub fn extract_with(
     let source::Decoded::Text(text) = source::decode(bytes) else {
         return Ok(ParsedFile::skipped(language, SkipReason::Binary));
     };
+    if extractor.looks_generated(&text) {
+        return Ok(ParsedFile::skipped(language, SkipReason::Generated));
+    }
     let Some(tree) = parser::parse(extractor, text.as_bytes())? else {
         return Ok(ParsedFile::skipped(language, SkipReason::TimedOut));
     };
@@ -115,7 +127,7 @@ mod tests {
     fn binary_content_is_skipped_not_parsed() {
         let file = extract(Language::Rust, b"\x7fELF\x00\x01\x02\x03 fn main() {}").unwrap();
         assert_eq!(file.quality, ParseQuality::Skipped(SkipReason::Binary));
-        assert!(file.functions.is_empty());
+        assert_eq!(file.functions, Vec::<Function>::new());
     }
 
     #[test]
@@ -185,6 +197,12 @@ mod tests {
             (Language::Python, "def sample():\n    work()\n"),
             (Language::Go, "package p\nfunc sample() { work() }\n"),
             (Language::Java, "class A { void sample() { work(); } }"),
+            (Language::JavaScript, "function sample() { work(); }"),
+            (Language::TypeScript, "function sample(): void { work(); }"),
+            (
+                Language::Tsx,
+                "function sample() { return <b>{work()}</b>; }",
+            ),
         ];
         for (language, source) in samples {
             let file = extract(language, source.as_bytes()).unwrap();

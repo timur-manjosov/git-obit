@@ -17,13 +17,22 @@ pub struct MarkdownRenderer;
 
 /// Escapes characters that Markdown would otherwise interpret: function names are full of
 /// underscores and asterisks.
+///
+/// `@mentions` are neutralized with a zero-width space after the `@` (`@&#8203;name`), the
+/// same trick release-note bots use: pasted into a GitHub issue, an obituary quoting
+/// "thanks @octocat" must not notify octocat. A backslash does not help here, because
+/// GitHub links mentions after Markdown has been rendered.
 fn escape(text: &str) -> String {
     let mut escaped = String::with_capacity(text.len() + 8);
-    for c in text.chars() {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
         if matches!(c, '\\' | '`' | '*' | '_' | '[' | ']' | '<' | '>' | '|') {
             escaped.push('\\');
         }
         escaped.push(c);
+        if c == '@' && chars.peek().is_some_and(|next| next.is_alphanumeric()) {
+            escaped.push_str("&#8203;");
+        }
     }
     escaped
 }
@@ -78,7 +87,14 @@ impl Renderer for MarkdownRenderer {
             writeln!(out, "## Recent deaths in {}\n", escape(report.repository))?;
         }
         if report.obituaries.is_empty() {
-            writeln!(out, "*Nobody has died here yet. The undertaker is bored.*")?;
+            match &report.scope {
+                Some(scope) => writeln!(
+                    out,
+                    "*Nobody died here {}. The undertaker took the time off.*",
+                    escape(scope)
+                )?,
+                None => writeln!(out, "*Nobody has died here yet. The undertaker is bored.*")?,
+            }
         }
         for (index, entry) in report.obituaries.iter().enumerate() {
             if index > 0 {
@@ -214,6 +230,13 @@ mod tests {
             escape("parse_legacy_config() | *x*"),
             "parse\\_legacy\\_config() \\| \\*x\\*"
         );
+    }
+
+    #[test]
+    fn mentions_are_neutralized() {
+        assert_eq!(escape("thanks @octocat"), "thanks @&#8203;octocat");
+        assert_eq!(escape("@org/team"), "@&#8203;org/team");
+        assert_eq!(escape("a @ b"), "a @ b");
     }
 
     #[test]

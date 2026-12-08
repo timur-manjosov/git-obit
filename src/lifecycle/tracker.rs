@@ -113,6 +113,7 @@ pub struct Tracker {
     lives: Vec<Life>,
     files: HashMap<String, Vec<Tracked>>,
     graveyard: Graveyard,
+    fuzzy_renames: bool,
 }
 
 impl Tracker {
@@ -120,6 +121,14 @@ impl Tracker {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Whether to recognize functions that were renamed *and* edited in the same commit
+    /// by the similarity of their bodies (matching pass 6). Off by default.
+    #[must_use]
+    pub fn with_fuzzy_renames(mut self, enabled: bool) -> Self {
+        self.fuzzy_renames = enabled;
+        self
     }
 
     /// Every life seen so far, indexed by [`LifeId`].
@@ -167,7 +176,7 @@ impl Tracker {
             .collect();
 
         let inputs: Vec<FileInput<'_>> = touched.iter().map(Touched::as_input).collect();
-        let matching = match_commit(&inputs);
+        let matching = match_commit(&inputs, self.fuzzy_renames);
         drop(inputs);
 
         let mut slots: Slots = touched

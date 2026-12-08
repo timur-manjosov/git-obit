@@ -10,6 +10,16 @@ use std::path::Path;
 
 use assert_cmd::Command;
 
+/// The binary, with a parse cache under `target/` instead of the developer's own.
+fn binary() -> Command {
+    let mut command = Command::cargo_bin("git-obit").unwrap();
+    command.env(
+        "GIT_OBIT_CACHE_DIR",
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("parse-cache"),
+    );
+    command
+}
+
 fn checkout() -> Option<&'static Path> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     root.join(".git").exists().then_some(root)
@@ -20,8 +30,7 @@ fn git_obit_can_read_its_own_history() {
     let Some(root) = checkout() else {
         return;
     };
-    let assert = Command::cargo_bin("git-obit")
-        .unwrap()
+    let assert = binary()
         .arg("-C")
         .arg(root)
         .args(["--format", "json", "--color", "never"])
@@ -38,8 +47,7 @@ fn every_mode_works_on_this_repository() {
         return;
     };
     for mode in ["--graveyard", "--hall-of-fame", "--census"] {
-        Command::cargo_bin("git-obit")
-            .unwrap()
+        binary()
             .arg("-C")
             .arg(root)
             .args([mode, "--color", "never"])

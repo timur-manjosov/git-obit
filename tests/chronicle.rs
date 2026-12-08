@@ -182,7 +182,7 @@ fn a_renamed_file_moves_all_its_functions_without_a_single_death() {
     );
 
     let chronicle = replay(&repo);
-    assert!(chronicle.dead().is_empty());
+    assert_eq!(chronicle.dead(), Vec::<&git_obit::lifecycle::Life>::new());
     assert_eq!(chronicle.lives().len(), 2);
     for name in ["alpha", "beta"] {
         assert_eq!(
@@ -516,7 +516,7 @@ fn a_repository_without_supported_files_has_commits_but_no_lives() {
     repo.commit(Commit::new("docs only").write("README.md", "hello"));
     let chronicle = replay(&repo);
     assert_eq!(chronicle.commits().len(), 1);
-    assert!(chronicle.lives().is_empty());
+    assert_eq!(chronicle.lives(), []);
 }
 
 #[test]

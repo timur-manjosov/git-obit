@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::chronicle::Chronicle;
 use crate::history::Horizon;
 use crate::lifecycle::{CommitIdx, EventKind, Life};
-use crate::obituary::{ANONYMOUS_AUTHOR, Moment, Seed, Settings};
+use crate::obituary::{ANONYMOUS_AUTHOR, Moment, Redactor, Seed, Settings};
 
 use super::{LifeCard, Window};
 
@@ -280,9 +280,9 @@ fn nomad(chronicle: &Chronicle) -> Option<Honour> {
         moves.clone(),
         &moves,
         &[
-            "{name} has changed addresses {stat} and still has boxes unpacked.",
+            "After {stat}, {name} still has boxes unpacked.",
             "{stat}: {name} has never met a file it could not outgrow.",
-            "A restless soul, {name} has relocated {stat} and shows no sign of settling.",
+            "A restless soul with {stat} behind it, {name} shows no sign of settling.",
         ],
     ))
 }
@@ -301,7 +301,7 @@ fn chameleon(chronicle: &Chronicle) -> Option<Honour> {
         renames.clone(),
         &renames,
         &[
-            "{name} has been renamed {stat} and answers to whatever you call it.",
+            "After {stat}, {name} answers to whatever you call it.",
             "{stat}: {name} is a function of many names and, the maintainers suspect, no fixed identity.",
             "{name} went through {stat} and still could not decide what it wanted to be called.",
         ],
@@ -309,9 +309,8 @@ fn chameleon(chronicle: &Chronicle) -> Option<Honour> {
 }
 
 fn died_in(chronicle: &Chronicle, life: &Life, window: &Window) -> bool {
-    life.death().is_some_and(|(commit, _)| {
-        window.contains(Moment::from_commit_time(chronicle.commit(commit).time))
-    })
+    life.death()
+        .is_some_and(|(commit, _)| window.contains_commit(chronicle, commit))
 }
 
 fn serial_undertaker(chronicle: &Chronicle, window: &Window, settings: Settings) -> Option<Honour> {
@@ -321,10 +320,10 @@ fn serial_undertaker(chronicle: &Chronicle, window: &Window, settings: Settings)
         if !matches!(event.kind, EventKind::Death(_)) {
             continue;
         }
-        let commit = chronicle.commit(event.commit);
-        if !window.contains(Moment::from_commit_time(commit.time)) {
+        if !window.contains_commit(chronicle, event.commit) {
             continue;
         }
+        let commit = chronicle.commit(event.commit);
         let entry = burials
             .entry(commit.author.identity_key())
             .or_insert_with(|| (commit.author.name.clone(), 0));
@@ -371,9 +370,7 @@ fn great_extinction(chronicle: &Chronicle, window: &Window, settings: Settings) 
     }
     let (commit_index, casualties) = deaths_per_commit
         .into_iter()
-        .filter(|(commit, _)| {
-            window.contains(Moment::from_commit_time(chronicle.commit(*commit).time))
-        })
+        .filter(|(commit, _)| window.contains_commit(chronicle, *commit))
         .filter(|(_, deaths)| *deaths > 1)
         .max_by_key(|&(commit, deaths)| (deaths, std::cmp::Reverse(commit)))?;
     let commit = chronicle.commit(commit_index);
@@ -395,7 +392,11 @@ fn great_extinction(chronicle: &Chronicle, window: &Window, settings: Settings) 
         title: Title::GreatExtinction,
         holder: Holder::Commit {
             short_id: commit.id.short(),
-            headline: commit.headline().to_owned(),
+            headline: if settings.anonymous {
+                Redactor::new(chronicle.author_names()).headline(commit.headline())
+            } else {
+                commit.headline().to_owned()
+            },
             author,
             date: Moment::from_commit_time(commit.time).iso_date(),
             casualties,

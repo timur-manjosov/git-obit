@@ -9,8 +9,18 @@ use assert_cmd::Command;
 use predicates::prelude::*;
 use support::{Commit, TestRepo, shallow_clone, story_repo};
 
-fn obit(repo: &std::path::Path) -> Command {
+/// The binary, with a parse cache under `target/` instead of the developer's own.
+fn binary() -> Command {
     let mut command = Command::cargo_bin("git-obit").unwrap();
+    command.env(
+        "GIT_OBIT_CACHE_DIR",
+        std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("parse-cache"),
+    );
+    command
+}
+
+fn obit(repo: &std::path::Path) -> Command {
+    let mut command = binary();
     command.arg("-C").arg(repo).args(["--color", "never"]);
     // Tests must not depend on the developer's terminal or environment.
     command
@@ -218,9 +228,13 @@ fn path_lang_and_max_commits_restrict_the_analysis() {
         "only parse_config lives in src/config.rs"
     );
 
-    let python_only = stdout_of(obit(repo.path()).args(["--lang", "python", "--format", "json"]));
-    let json: serde_json::Value = serde_json::from_str(&python_only).unwrap();
-    assert_eq!(json["total_deaths"], 0);
+    // A story without Python: the language filter leaves nothing to analyse, which is an
+    // error rather than an empty report (0.1.0 printed "Nobody has died").
+    obit(repo.path())
+        .args(["--lang", "python", "--format", "json"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--lang python matched no file"));
 
     let recent = obit(repo.path())
         .args(["--max-commits", "3"])
@@ -276,7 +290,7 @@ fn a_repository_where_nobody_died_says_so() {
 #[test]
 fn colour_follows_the_flags_and_the_environment() {
     let repo = story_repo();
-    let mut always = Command::cargo_bin("git-obit").unwrap();
+    let mut always = binary();
     always
         .arg("-C")
         .arg(repo.path())
@@ -287,7 +301,7 @@ fn colour_follows_the_flags_and_the_environment() {
     assert!(!never.contains('\u{1b}'));
 
     // Not a terminal, so automatic mode stays plain...
-    let mut auto = Command::cargo_bin("git-obit").unwrap();
+    let mut auto = binary();
     auto.arg("-C")
         .arg(repo.path())
         .args(["-n", "1"])
@@ -296,7 +310,7 @@ fn colour_follows_the_flags_and_the_environment() {
     assert!(!stdout_of(&mut auto).contains('\u{1b}'));
 
     // ...unless colour is forced, and NO_COLOR wins over nothing but force.
-    let mut forced = Command::cargo_bin("git-obit").unwrap();
+    let mut forced = binary();
     forced
         .arg("-C")
         .arg(repo.path())
@@ -305,7 +319,7 @@ fn colour_follows_the_flags_and_the_environment() {
         .env_remove("NO_COLOR");
     assert!(stdout_of(&mut forced).contains("\u{1b}["));
 
-    let mut no_color = Command::cargo_bin("git-obit").unwrap();
+    let mut no_color = binary();
     no_color
         .arg("-C")
         .arg(repo.path())
@@ -317,25 +331,46 @@ fn colour_follows_the_flags_and_the_environment() {
 
 #[test]
 fn modes_are_mutually_exclusive_and_help_works() {
-    Command::cargo_bin("git-obit")
-        .unwrap()
+    binary()
         .args(["--graveyard", "--census"])
         .assert()
         .failure()
         .code(2);
-    Command::cargo_bin("git-obit")
-        .unwrap()
+    binary()
         .arg("--help")
         .assert()
         .success()
         .stdout(predicate::str::contains("--hall-of-fame"))
         .stdout(predicate::str::contains("git obit"));
-    Command::cargo_bin("git-obit")
-        .unwrap()
+    binary()
         .arg("--version")
         .assert()
         .success()
         .stdout(predicate::str::contains(env!("CARGO_PKG_VERSION")));
+}
+
+#[test]
+fn generate_writes_a_man_page_and_completions_without_a_repository() {
+    let outside = tempfile::tempdir().unwrap();
+    binary()
+        .current_dir(outside.path())
+        .env("GIT_CEILING_DIRECTORIES", outside.path())
+        .args(["--generate", "man"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(".TH git-obit 1"))
+        .stdout(predicate::str::contains(env!("CARGO_PKG_VERSION")));
+    binary()
+        .current_dir(outside.path())
+        .args(["--generate", "complete-fish"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("complete -c git-obit"));
+    binary()
+        .args(["--generate", "man", "--census"])
+        .assert()
+        .failure()
+        .code(2);
 }
 
 #[test]

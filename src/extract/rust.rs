@@ -34,8 +34,8 @@ impl LanguageExtractor for RustExtractor {
         &["function_item"]
     }
 
-    fn classify<'tree>(&self, node: Node<'tree>, source: &[u8]) -> NodeRole<'tree> {
-        match node.kind() {
+    fn classify<'tree>(&self, node: Node<'tree>, kind: &str, source: &[u8]) -> NodeRole<'tree> {
+        match kind {
             "function_item" => function(node, source).map_or(NodeRole::Other, NodeRole::Function),
             "impl_item" => impl_label(node, source).map_or(NodeRole::Other, NodeRole::Scope),
             // Only inline modules and traits with a body can contain functions.
@@ -348,7 +348,10 @@ macro_rules! make { () => { fn from_macro() {} }; }
 
     #[test]
     fn empty_and_whitespace_only_files_have_no_functions() {
-        assert!(parse("").functions.is_empty());
-        assert!(parse("\n\n   \n").functions.is_empty());
+        assert_eq!(parse("").functions, Vec::<crate::extract::Function>::new());
+        assert_eq!(
+            parse("\n\n   \n").functions,
+            Vec::<crate::extract::Function>::new()
+        );
     }
 }

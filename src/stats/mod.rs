@@ -20,11 +20,10 @@ pub use card::LifeCard;
 pub use census::{CauseCount, Census, FileCount, LanguageCount, MonthlyVitals, census};
 pub use graveyard::{DEFAULT_PLOTS, Graveyard, Plot, graveyard};
 pub use hall_of_fame::{HallOfFame, Holder, Honour, Title, hall_of_fame};
-pub use window::{InvalidDate, Window};
+pub use window::{InvalidWindow, Window};
 
 use crate::chronicle::Chronicle;
 use crate::lifecycle::Life;
-use crate::obituary::Moment;
 
 /// The dead whose (final) death falls inside `window`, most recent first.
 ///
@@ -45,12 +44,15 @@ pub fn recent_deaths<'a>(chronicle: &'a Chronicle, window: &Window) -> Vec<&'a L
     let mut dead: Vec<&Life> = chronicle
         .dead()
         .into_iter()
-        .filter(|life| {
-            life.death().is_some_and(|(commit, _)| {
-                window.contains(Moment::from_commit_time(chronicle.commit(commit).time))
-            })
-        })
+        .filter(|life| died_within(chronicle, life, window))
         .collect();
     dead.reverse();
     dead
+}
+
+/// Whether `life` is dead and its (final) death falls inside `window`.
+#[must_use]
+pub fn died_within(chronicle: &Chronicle, life: &Life, window: &Window) -> bool {
+    life.death()
+        .is_some_and(|(commit, _)| window.contains_commit(chronicle, commit))
 }

@@ -22,11 +22,25 @@ pub enum Language {
     Go,
     /// Java (`.java`).
     Java,
+    /// JavaScript (`.js`, `.jsx`, `.mjs`, `.cjs`).
+    JavaScript,
+    /// TypeScript (`.ts`, `.mts`, `.cts`).
+    TypeScript,
+    /// TypeScript with JSX (`.tsx`): a grammar of its own, reported as its own language.
+    Tsx,
 }
 
 impl Language {
     /// Every supported language, in a stable order.
-    pub const ALL: [Self; 4] = [Self::Rust, Self::Python, Self::Go, Self::Java];
+    pub const ALL: [Self; 7] = [
+        Self::Rust,
+        Self::Python,
+        Self::Go,
+        Self::Java,
+        Self::JavaScript,
+        Self::TypeScript,
+        Self::Tsx,
+    ];
 
     /// The language's display name.
     #[must_use]
@@ -36,6 +50,9 @@ impl Language {
             Self::Python => "Python",
             Self::Go => "Go",
             Self::Java => "Java",
+            Self::JavaScript => "JavaScript",
+            Self::TypeScript => "TypeScript",
+            Self::Tsx => "TSX",
         }
     }
 
@@ -47,7 +64,18 @@ impl Language {
             Self::Python => "python",
             Self::Go => "go",
             Self::Java => "java",
+            Self::JavaScript => "javascript",
+            Self::TypeScript => "typescript",
+            Self::Tsx => "tsx",
         }
+    }
+
+    /// The language with this [`slug`](Self::slug), if any.
+    #[must_use]
+    pub fn from_slug(slug: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|language| language.slug() == slug)
     }
 
     /// File extensions (lowercase, no dot) that belong to this language.
@@ -58,6 +86,9 @@ impl Language {
             Self::Python => &["py", "pyi"],
             Self::Go => &["go"],
             Self::Java => &["java"],
+            Self::JavaScript => &["js", "jsx", "mjs", "cjs"],
+            Self::TypeScript => &["ts", "mts", "cts"],
+            Self::Tsx => &["tsx"],
         }
     }
 
@@ -69,8 +100,18 @@ impl Language {
             Self::Rust => Some("fn"),
             Self::Python => Some("def"),
             Self::Go => Some("func"),
-            Self::Java => None,
+            // Methods and arrow functions have no `function` keyword: no caption keyword.
+            Self::Java | Self::JavaScript | Self::TypeScript | Self::Tsx => None,
         }
+    }
+
+    /// Whether files of this language under a `dist/` directory are build output (bundles
+    /// and compiled copies of the real sources) and are left out, as GitHub Linguist
+    /// treats `dist/` as vendored. Only the JavaScript family: in the other languages
+    /// such copies are not committed in practice, and their analysis stays as it was.
+    #[must_use]
+    pub fn skips_dist_directories(self) -> bool {
+        matches!(self, Self::JavaScript | Self::TypeScript | Self::Tsx)
     }
 
     /// Guesses the language from a file path's extension.
@@ -104,6 +145,14 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn slugs_round_trip() {
+        for language in Language::ALL {
+            assert_eq!(Language::from_slug(language.slug()), Some(language));
+        }
+        assert_eq!(Language::from_slug("cobol"), None);
     }
 
     #[test]

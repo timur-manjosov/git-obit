@@ -12,12 +12,21 @@ use rayon::prelude::*;
 
 use crate::extract::{Language, MAX_PARSE_BYTES, ParseQuality, ParsedFile, SkipReason, extract};
 use crate::history::{
-    ChangeKind, CommitId, DiffBase, FileChange, Horizon, PathFilter, Reader, Repository,
+    ChangeKind, ChangeSet, CommitId, DiffBase, FileChange, Horizon, PathFilter, Reader, Repository,
 };
 use crate::lifecycle::{FileState, FileUpdate};
 
 use super::cache::{ParseCache, ParseKey};
+use super::store::Store;
 use super::{ChronicleError, ReplayStats};
+
+/// Where parse results may already be waiting.
+pub(super) struct Caches<'a> {
+    /// The in-memory cache of recent parses.
+    pub(super) memory: &'a mut ParseCache,
+    /// The persistent cache, if enabled.
+    pub(super) disk: Option<&'a Store>,
+}
 
 /// Diffs and parses one window of the chain.
 ///
@@ -29,11 +38,20 @@ pub(super) fn prepare(
     first_index: usize,
     horizon: Horizon,
     filter: &PathFilter,
-    cache: &mut ParseCache,
+    caches: Caches<'_>,
     stats: &mut ReplayStats,
 ) -> Result<Vec<Vec<FileUpdate>>, ChronicleError> {
-    let changes = diff_commits(repository, commits, first_index, horizon, filter)?;
-    let parses = parse_blobs(repository, &changes, cache, stats)?;
+    let change_sets = diff_commits(repository, commits, first_index, horizon, filter)?;
+    let changes: Vec<Vec<FileChange>> = change_sets
+        .into_iter()
+        .map(|set| {
+            stats.excluded_file_versions += set.excluded;
+            stats.analysed_file_changes += set.files.len();
+            set.files
+        })
+        .collect();
+    let Caches { memory, disk } = caches;
+    let parses = parse_blobs(repository, &changes, memory, disk, stats)?;
     changes
         .into_iter()
         .map(|changes| changes.into_iter().map(|c| to_update(c, &parses)).collect())
@@ -46,7 +64,7 @@ fn diff_commits(
     first_index: usize,
     horizon: Horizon,
     filter: &PathFilter,
-) -> Result<Vec<Vec<FileChange>>, ChronicleError> {
+) -> Result<Vec<ChangeSet>, ChronicleError> {
     commits
         .par_iter()
         .enumerate()
@@ -59,19 +77,20 @@ fn diff_commits(
                 } else {
                     DiffBase::FirstParent
                 };
-                reader.changes(commit, base, filter)
+                reader.change_set(commit, base, filter)
             },
         )
         .collect::<Result<_, _>>()
         .map_err(ChronicleError::from)
 }
 
-/// Parses every blob mentioned by `changes` that is not cached yet and returns the parse
-/// of *every* mentioned blob, cached or fresh.
+/// Parses every blob mentioned by `changes` that is not cached yet (in memory or on disk)
+/// and returns the parse of *every* mentioned blob, cached or fresh.
 fn parse_blobs(
     repository: &Repository,
     changes: &[Vec<FileChange>],
     cache: &mut ParseCache,
+    store: Option<&Store>,
     stats: &mut ReplayStats,
 ) -> Result<HashMap<ParseKey, Arc<ParsedFile>>, ChronicleError> {
     let mut seen = HashSet::new();
@@ -93,16 +112,27 @@ fn parse_blobs(
         }
     }
 
-    let fresh: Vec<(ParseKey, Arc<ParsedFile>)> = missing
+    let fresh: Vec<(ParseKey, Arc<ParsedFile>, bool)> = missing
         .par_iter()
         .map_init(
             || repository.reader(),
-            |reader, &key| parse_blob(reader, key).map(|parsed| (key, parsed)),
+            |reader, &key| {
+                if let Some(stored) = store.and_then(|store| store.load(key)) {
+                    return Ok((key, Arc::new(stored), false));
+                }
+                let parsed = parse_blob(reader, key)?;
+                if let Some(store) = store {
+                    store.save(key, &parsed);
+                }
+                Ok::<_, ChronicleError>((key, parsed, true))
+            },
         )
         .collect::<Result<_, _>>()?;
 
-    stats.blobs_parsed += fresh.len();
-    for (key, parsed) in fresh {
+    for (key, parsed, was_parsed) in fresh {
+        if was_parsed {
+            stats.blobs_parsed += 1;
+        }
         match parsed.quality {
             ParseQuality::Clean => {}
             ParseQuality::LocalErrors => stats.with_local_errors += 1,

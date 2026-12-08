@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+use std::error::Error;
 use std::path::Path;
 
 use gix::bstr::ByteSlice;
@@ -6,8 +8,18 @@ use gix::diff::tree::recorder::Change as TreeChange;
 use super::error::GitResultExt;
 use super::{
     Author, BlobId, ChangeKind, CommitId, CommitInfo, CommitTime, DiffBase, FileChange,
-    HistoryError, PathFilter, commit::message_from_bytes,
+    HistoryError, PathFilter, Verdict, commit::message_from_bytes,
 };
+
+/// The files one commit changed, as far as a [`PathFilter`] cares.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChangeSet {
+    /// Accepted changes, sorted by path.
+    pub files: Vec<FileChange>,
+    /// How many changed files of a supported kind the filter left out (by language or
+    /// path). Deleted files count too.
+    pub excluded: usize,
+}
 
 /// What lies beyond the oldest commit of a [`Chain`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,8 +75,57 @@ impl Repository {
         }
         let inner =
             gix::ThreadSafeRepository::discover(&start).git_context("opening the repository")?;
+        Ok(Self::from_inner(inner))
+    }
+
+    /// Opens the repository the way git itself would for a subcommand: `GIT_DIR` (and with
+    /// it `GIT_WORK_TREE`) if set, which is how `git --git-dir=… obit` and hooks pass the
+    /// repository on; otherwise discovery upwards from `start`, honouring
+    /// `GIT_CEILING_DIRECTORIES` and `GIT_DISCOVERY_ACROSS_FILESYSTEM`.
+    ///
+    /// # Errors
+    ///
+    /// Like [`open`](Self::open); if `GIT_DIR` names something that is not a repository,
+    /// [`HistoryError::NotARepository`] carries that path.
+    pub fn open_from_environment(start: impl AsRef<Path>) -> Result<Self, HistoryError> {
+        let Some(git_dir) = std::env::var_os("GIT_DIR") else {
+            return Self::open(start);
+        };
+        let start = start.as_ref();
+        let start = std::fs::canonicalize(start).unwrap_or_else(|_| start.to_path_buf());
+        match gix::ThreadSafeRepository::discover_with_environment_overrides(&start) {
+            Ok(inner) => Ok(Self::from_inner(inner)),
+            Err(_) => Err(HistoryError::NotARepository {
+                path: git_dir.into(),
+            }),
+        }
+    }
+
+    fn from_inner(inner: gix::ThreadSafeRepository) -> Self {
         let name = display_name(&inner);
-        Ok(Self { inner, name })
+        Self { inner, name }
+    }
+
+    /// The working tree's root directory, if the repository has one (bare repositories do
+    /// not).
+    #[must_use]
+    pub fn workdir(&self) -> Option<&Path> {
+        self.inner.work_dir()
+    }
+
+    /// Where `directory` lies inside the working tree, as a repository-relative path with
+    /// `/` separators (`""` for the root), or `None` if it lies outside the working tree
+    /// or there is none. This is git's "prefix": what relative pathspecs are relative to.
+    #[must_use]
+    pub fn prefix_of(&self, directory: &Path) -> Option<String> {
+        let workdir = std::fs::canonicalize(self.workdir()?).ok()?;
+        let directory = std::fs::canonicalize(directory).ok()?;
+        let relative = directory.strip_prefix(&workdir).ok()?;
+        let parts: Vec<String> = relative
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        Some(parts.join("/"))
     }
 
     /// A short human-readable name: the working directory's name, or the git directory's
@@ -96,9 +157,27 @@ impl Repository {
     ///
     /// [`HistoryError::EmptyRepository`] if `HEAD` has no commit yet.
     pub fn first_parent_chain(&self, limit: Option<usize>) -> Result<Chain, HistoryError> {
+        self.first_parent_chain_from(None, limit)
+    }
+
+    /// [`first_parent_chain`](Self::first_parent_chain), starting at `tip` instead of
+    /// `HEAD` when one is given.
+    ///
+    /// # Errors
+    ///
+    /// As for [`first_parent_chain`](Self::first_parent_chain).
+    pub fn first_parent_chain_from(
+        &self,
+        tip: Option<CommitId>,
+        limit: Option<usize>,
+    ) -> Result<Chain, HistoryError> {
         let repo = self.inner.to_thread_local();
-        let head = repo.head().git_context("reading HEAD")?;
-        let tip = head.id().ok_or(HistoryError::EmptyRepository)?.detach();
+        let tip = if let Some(tip) = tip {
+            tip.object_id()
+        } else {
+            let head = repo.head().git_context("reading HEAD")?;
+            head.id().ok_or(HistoryError::EmptyRepository)?.detach()
+        };
         if limit == Some(0) {
             return Ok(Chain {
                 commits: Vec::new(),
@@ -143,6 +222,107 @@ impl Repository {
         })
     }
 
+    /// Resolves what the user asked for on the command line: one revision (`v2.0`, `HEAD~10`,
+    /// a commit id) or a range `A..B` (`A..` means `A..HEAD`, `..B` means `HEAD..B`).
+    ///
+    /// # Errors
+    ///
+    /// [`HistoryError::InvalidRevision`] if a name does not resolve to a commit,
+    /// [`HistoryError::UnsupportedRevision`] for `A...B` and other forms that do not describe
+    /// a history with one tip.
+    pub fn resolve_revisions(&self, spec: &str) -> Result<Revisions, HistoryError> {
+        use gix::revision::plumbing::Spec;
+
+        let repo = self.inner.to_thread_local();
+        let invalid = |source: Box<dyn Error + Send + Sync>| HistoryError::InvalidRevision {
+            spec: spec.to_owned(),
+            source,
+        };
+        let unsupported = |reason| HistoryError::UnsupportedRevision {
+            spec: spec.to_owned(),
+            reason,
+        };
+        let parsed = repo
+            .rev_parse(spec)
+            .map_err(|error| invalid(Box::new(error)))?
+            .detach();
+        let commit = |id: gix::ObjectId| -> Result<CommitId, HistoryError> {
+            let object = repo
+                .find_object(id)
+                .map_err(|error| invalid(Box::new(error)))?;
+            let commit = object
+                .peel_to_commit()
+                .map_err(|error| invalid(Box::new(error)))?;
+            Ok(CommitId::from_object_id(commit.id))
+        };
+        match parsed {
+            Spec::Include(tip) => Ok(Revisions {
+                tip: commit(tip)?,
+                excluded: None,
+            }),
+            Spec::Range { from, to } => Ok(Revisions {
+                tip: commit(to)?,
+                excluded: Some(commit(from)?),
+            }),
+            Spec::Merge { .. } => Err(unsupported(
+                "symmetric differences (A...B) have two tips; use A..B or B..A",
+            )),
+            _ => Err(unsupported("use one revision or a range A..B")),
+        }
+    }
+
+    /// For every commit of `chain` (oldest first, as [`Chain::commits`]), whether its
+    /// changes belong to the range `excluded..tip`, where `tip` is the chain's newest commit.
+    ///
+    /// A commit belongs to the range if it is not reachable from `excluded`, as in
+    /// `git log excluded..tip`, with one exception: a merge whose merged-in parents are all
+    /// reachable from `excluded` (typically `main` merged into a feature branch, then asked
+    /// about with `main..feature`) only brings in work that is outside the range, so it does
+    /// not belong to it either. `excluded` does not have to be on the chain, nor an ancestor
+    /// of `tip`.
+    ///
+    /// # Errors
+    ///
+    /// [`HistoryError::Git`] if the history cannot be walked.
+    pub fn range_membership(
+        &self,
+        chain: &[CommitId],
+        excluded: CommitId,
+    ) -> Result<Vec<bool>, HistoryError> {
+        let Some(&tip) = chain.last() else {
+            return Ok(Vec::new());
+        };
+        let repo = self.inner.to_thread_local();
+        let walk = repo
+            .rev_walk([tip.object_id()])
+            .with_hidden([excluded.object_id()])
+            .all()
+            .git_context("walking the range")?;
+        let mut in_range = HashSet::new();
+        for info in walk {
+            let info = info.git_context("walking the range")?;
+            in_range.insert(info.id);
+        }
+        chain
+            .iter()
+            .map(|commit| {
+                let id = commit.object_id();
+                if !in_range.contains(&id) {
+                    return Ok(false);
+                }
+                let commit = repo
+                    .find_commit(id)
+                    .git_context("reading a commit of the range")?;
+                let merged_in: Vec<_> = commit.parent_ids().skip(1).collect();
+                let only_brings_in_excluded_work = !merged_in.is_empty()
+                    && merged_in
+                        .iter()
+                        .all(|parent| !in_range.contains(&parent.detach()));
+                Ok(!only_brings_in_excluded_work)
+            })
+            .collect()
+    }
+
     /// A per-thread handle for reading commits, diffs and blobs.
     #[must_use]
     pub fn reader(&self) -> Reader {
@@ -150,6 +330,15 @@ impl Repository {
             repo: self.inner.to_thread_local(),
         }
     }
+}
+
+/// The commits a report is about, as resolved by [`Repository::resolve_revisions`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Revisions {
+    /// The newest commit: history is replayed up to here.
+    pub tip: CommitId,
+    /// With a range `A..B`, `A`: deaths in commits reachable from it are not reported.
+    pub excluded: Option<CommitId>,
 }
 
 /// A single-threaded handle on a [`Repository`]. Create one per worker thread.
@@ -213,6 +402,20 @@ impl Reader {
         base: DiffBase,
         filter: &PathFilter,
     ) -> Result<Vec<FileChange>, HistoryError> {
+        Ok(self.change_set(commit, base, filter)?.files)
+    }
+
+    /// Like [`changes`](Self::changes), and also counts what the filter left out.
+    ///
+    /// # Errors
+    ///
+    /// [`HistoryError::Git`] if a commit or tree cannot be read.
+    pub fn change_set(
+        &self,
+        commit: CommitId,
+        base: DiffBase,
+        filter: &PathFilter,
+    ) -> Result<ChangeSet, HistoryError> {
         let commit = self
             .repo
             .find_commit(commit.object_id())
@@ -240,13 +443,16 @@ impl Reader {
         )
         .git_context("diffing two trees")?;
 
-        let mut changes: Vec<FileChange> = recorder
-            .records
-            .into_iter()
-            .filter_map(|change| to_file_change(change, filter))
-            .collect();
-        changes.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(changes)
+        let mut set = ChangeSet::default();
+        for record in recorder.records {
+            match to_file_change(record, filter) {
+                Some((Verdict::Accepted, change)) => set.files.push(change),
+                Some((Verdict::Excluded, _)) => set.excluded += 1,
+                Some((Verdict::Unsupported, _)) | None => {}
+            }
+        }
+        set.files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(set)
     }
 
     /// The size in bytes of a blob, without reading its content.
@@ -276,8 +482,9 @@ impl Reader {
     }
 }
 
-/// Turns one raw tree-diff record into a file change, or drops it.
-fn to_file_change(change: TreeChange, filter: &PathFilter) -> Option<FileChange> {
+/// Turns one raw tree-diff record into a file change and the filter's verdict on it, or
+/// drops it (directories, symlinks, submodules, unknown extensions).
+fn to_file_change(change: TreeChange, filter: &PathFilter) -> Option<(Verdict, FileChange)> {
     let (path, kind) = match change {
         TreeChange::Addition {
             entry_mode,
@@ -324,11 +531,11 @@ fn to_file_change(change: TreeChange, filter: &PathFilter) -> Option<FileChange>
         _ => return None,
     };
 
-    if !filter.accepts_extension(path.as_bytes()) {
+    if !filter.knows_extension(path.as_bytes()) {
         return None;
     }
     let path = path.to_str_lossy().into_owned();
-    filter.accepts(&path).then_some(FileChange { path, kind })
+    Some((filter.verdict(&path), FileChange { path, kind }))
 }
 
 /// Whether discovery failed because there simply is no repository (as opposed to, say,
@@ -346,7 +553,14 @@ fn is_missing_repository(error: &gix::Error) -> bool {
 }
 
 fn display_name(repo: &gix::ThreadSafeRepository) -> String {
-    let directory = repo.work_dir().unwrap_or_else(|| repo.git_dir());
+    // Named after the project, not after where it happens to be checked out: `GIT_DIR=…/x/.git`
+    // from another directory is still "x".
+    let git_dir = repo.git_dir();
+    let directory = if git_dir.file_name().is_some_and(|name| name == ".git") {
+        git_dir.parent().unwrap_or(git_dir)
+    } else {
+        repo.work_dir().unwrap_or(git_dir)
+    };
     let Some(file_name) = directory.file_name() else {
         return "this repository".to_owned();
     };

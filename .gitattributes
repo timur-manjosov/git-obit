@@ -1,0 +1,2 @@
+# Fixtures, snapshots and sources are compared byte for byte: keep LF everywhere.
+* text=auto eol=lf

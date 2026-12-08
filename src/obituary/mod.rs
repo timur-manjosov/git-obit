@@ -25,6 +25,7 @@ mod facts;
 mod names;
 mod picker;
 mod prose;
+mod redact;
 mod text;
 
 use crate::chronicle::Chronicle;
@@ -41,6 +42,7 @@ pub use names::{
     tokenize as tokenize_name,
 };
 pub use picker::Seed;
+pub use redact::Redactor;
 pub use text::thousands;
 
 /// Last words longer than this many characters are cut with an ellipsis.

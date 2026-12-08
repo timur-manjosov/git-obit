@@ -76,13 +76,18 @@ compiled.
 * `Repository::open(path)` — discovers the repository upwards; "not a git repository"
   becomes a typed error. Bare repositories, linked worktrees and detached `HEAD` work
   because only the object database and `HEAD` are read.
-* `Repository::first_parent_chain(limit)` — commits from oldest to newest, following
-  `parents[0]` only. Merge commits therefore appear once and are diffed against their
+  `Repository::open_from_environment` honours `GIT_DIR` first, as every git subcommand
+  must (`git --git-dir=… obit`, hooks); the CLI uses it unless `-C` names a repository.
+* `Repository::first_parent_chain_from(tip, limit)` — commits from oldest to newest,
+  starting at `tip` (default `HEAD`) and following `parents[0]` only. Merge commits therefore appear once and are diffed against their
   first parent, so a branch merged with `--no-ff` is one event ("merge of branch X"),
   not N events plus a double count.
 * `Reader::changes(commit)` — added / modified / deleted blobs of that commit versus
-  its first parent (versus the empty tree for a root), pre-filtered by language and
-  `--path` glob. Symlinks and submodules are skipped; pure mode changes are dropped.
+  its first parent (versus the empty tree for a root), pre-filtered by a `PathFilter`:
+  language (by extension) and `--path` patterns, which follow git's pathspec rules
+  (relative to the current directory, `:/` for the top, `*` crossing directories; see
+  `resolve_pathspec`). JavaScript and TypeScript under a `dist/` directory are left out as
+  build output, as GitHub Linguist does, unless a `--path` pattern names `dist`. Symlinks and submodules are skipped; pure mode changes are dropped.
   Rename detection is deliberately **off** at this level, see §4.
 * `Reader::read_blob(id)` — raw bytes.
 
@@ -95,22 +100,47 @@ function born there is marked `Origin::Inherited`: we know it existed at that po
 when it was born. Obituaries say so ("already present when the records begin"), ages
 are reported as lower bounds, and the CLI prints a warning for shallow clones.
 
-Only `HEAD`'s first-parent chain is walked; other branches and tags are ignored.
+Only one first-parent chain is walked, `HEAD`'s or the one of the revision given on the
+command line; other branches and tags are ignored.
+
+### Revisions and ranges
+
+`git obit v2.0` replays the chain up to `v2.0`. `git obit A..B` (also `A..`, `..B`)
+replays the chain of `B` in full and then marks which of its commits are *in the range*;
+only deaths in those commits are reported, in every report kind. Lives are still traced
+from the first commit, so births, ages and obituary texts are the same as in a full run.
+This is a property of the reports (`stats::Window`), not of the replay.
+
+Membership follows `git log A..B` on `B`'s first-parent chain: a commit is in the range
+unless it is reachable from `A`. One deliberate exception: a merge commit whose merged-in
+parents are all reachable from `A` (main merged into a feature branch, asked about with
+`main..feature`) brings only work from outside the range and is not counted. `A` need not
+be on the chain nor an ancestor of `B`. `A...B` and other multi-tip forms are rejected
+with an explanation instead of being approximated.
 
 ## 3. `extract`
 
 ```rust
 pub trait LanguageExtractor: Sync {
-    fn language(&self) -> Language;                         // Rust, Python, Go, Java
-    fn extensions(&self) -> &'static [&'static str];
+    fn language(&self) -> Language;
     fn grammar(&self) -> tree_sitter::Language;
-    fn classify(&self, node: Node<'_>, source: &[u8]) -> NodeRole; // function / scope / other
+    fn separator(&self) -> &'static str;                    // "::" or "."
+    fn function_kinds(&self) -> &'static [&'static str];
+    fn classify<'tree>(&self, node: Node<'tree>, kind: &str, source: &[u8]) -> NodeRole<'tree>;
+    fn tracks_nested_functions(&self) -> bool { true }
+    fn looks_generated(&self, _text: &str) -> bool { false }
+    fn is_ignorable(&self, node: Node<'_>, kind: &str, _source: &[u8]) -> bool { … }
 }
 ```
 
+Supported: Rust, Python, Go, Java, JavaScript (`.js .jsx .mjs .cjs`), TypeScript
+(`.ts .mts .cts`) and TSX (`.tsx`), each on its official tree-sitter grammar crate.
+
 A shared, **iterative** walker (an explicit `TreeCursor` loop, no recursion, so
 pathologically deep generated code cannot overflow the stack) calls `classify` for every
-node. The extractor answers one of: *this is a function* (with name, signature and body),
+node. It passes the node's kind as a string looked up once per grammar in a table indexed
+by `kind_id` (0.2.0; `Node::kind()` measures a C string on every call, and the walker used
+to call it several times per node). That is why `classify` and `is_ignorable` take `kind`. The extractor answers one of: *this is a function* (with name, signature and body),
 *this opens a scope* (`impl Foo`, `class Bar`, `mod baz`, an enclosing function), or
 *nothing special*. Adding a language means writing one `classify` plus tests.
 
@@ -124,6 +154,7 @@ Per function the extractor records:
 | `lines` | 1-based, inclusive |
 | `body_hash` | 128-bit (xxh3) hash of the **normalized token stream** of the body |
 | `body_tokens` | token count of the body (used to gate rename detection) |
+| `body_sketch` | bottom-k MinHash of the body's token trigrams: 32 `u32`, empty below 24 tokens (fuzzy renames, §4.4 pass 6) |
 
 **Normalization.** The body hash covers the tree *shape* and the text of every leaf
 token, skipping comments (and Python docstrings). Whitespace never reaches the hash
@@ -131,7 +162,9 @@ because only tokens do. Node kinds are hashed as strings, not numeric ids, so ha
 not depend on grammar-internal numbering. Structure is included on purpose: in Python
 `if x:\n a()\nb()` and `if x:\n a()\n b()` have the same leaves but different meaning.
 Nested named functions are *excluded* from the enclosing function's hash, so editing an
-inner function modifies the inner function only.
+inner function modifies the inner function only. The hashed byte stream is unchanged since
+0.1.0 (a golden test pins the hashes), and the tokens are buffered and hashed with one
+`xxh3_128` call.
 
 **Robustness.**
 
@@ -140,6 +173,11 @@ inner function modifies the inner function only.
   UTF-8 — Windows-1252 as the fallback for legacy Latin-1 sources.
 * Blobs above 4 MiB are skipped; each parse has a wall-clock deadline (tree-sitter
   progress callback).
+* Generated JavaScript and TypeScript is skipped (`SkipReason::Generated`): an
+  `@generated` or `webpackBootstrap` marker in the first KiB, a `sourceMappingURL`
+  comment in the last KiB (compiler output), or an average line longer than 300 bytes
+  (minified). The longest line alone is not a criterion: test files with one huge
+  fixture line are real code.
 * A tree with syntax errors is *usable*: functions whose own nodes are intact are still
   extracted. The extractor then asks where the damage is. Errors **inside the body of an
   extracted function** (`ParseQuality::LocalErrors`) cannot have swallowed a declaration,
@@ -148,7 +186,7 @@ inner function modifies the inner function only.
   **between** functions (`ParseQuality::SyntaxErrors`) may have swallowed one, and the
   lifecycle layer treats such a version conservatively (§4, "untrusted versions").
 * Parse results are pure functions of `(language, bytes)`, so they are cached by blob
-  OID: the same blob is never parsed twice within the cache budget.
+  OID: the same blob is never parsed twice within the cache budget (§5).
 
 ## 4. `lifecycle` — the heart
 
@@ -224,6 +262,21 @@ most one pair.
 5. **Across files, same qualified name, different hash**, but only between a pair of
    files that already exchanged functions in pass 3/4 → `Emigration` + `Modification`
    ("file moved *and* edited").
+6. **Renamed and edited** (0.2.0, off with `--exact-renames`) → `Reincarnation` +
+   `Modification`. Leftover dead and born functions of the commit pair up by the
+   estimated Jaccard similarity of their body sketches, when
+   * both bodies have at least 24 tokens and neither is more than twice the other,
+   * they are in the same file, or in files that already exchanged functions,
+   * the names differ (same-name cases are passes 2 and 5),
+   * the similarity is at least 0.5 and beats every alternative of *both* partners by
+     0.15 (no guessing between look-alikes),
+   * the commit needs at most 4096 comparisons (mass changes are left alone).
+
+   The thresholds were fixed before evaluation. Checked by hand against the diffs on 30
+   random pairs each from ripgrep and hugo: 59 correct, one wrong (a function split in
+   two, its larger half paired with the original). The pass adds 72 pairs in ripgrep's
+   history and 599 in hugo's. With `--exact-renames` the output is byte-identical to
+   0.1.0's on both.
 
 Everything left over is a **death** (old side) or a **birth** (new side). A birth that
 matches a dead identity (below) is a **resurrection** instead.
@@ -259,8 +312,11 @@ obituary picks the most name-similar relative.
 
 ### 4.6 Limits of the heuristics
 
-* **Rename + edit in one commit** is invisible: the body hash differs, so it reads as
-  death plus birth. (Git has the same blind spot below its similarity threshold.)
+* **Rename + edit in one commit** is recognized only when pass 6's conditions hold:
+  bodies under 24 tokens, edits that change more than about half of the token trigrams,
+  renames into a different file that nothing else moved to, and commits with too many
+  candidates still read as death plus birth. (Git has the same blind spot below its
+  similarity threshold.) A split can be read as a rename of the larger half.
 * **Copy-and-modify** (`foo` copied to another file, original edited) is a birth, not a
   move.
 * **Swaps** (two functions exchanging names) are read as modifications.
@@ -272,7 +328,17 @@ obituary picks the most name-similar relative.
   commit. For GitHub-style merge commits the headline is taken from the PR title in the
   body.
 * **Macro-generated functions** are invisible to tree-sitter, and so are functions
-  inside Java anonymous classes and lambdas.
+  inside Java anonymous classes and lambdas, and JavaScript callbacks and other anonymous
+  functions (only functions with a name, or bound to a name at module or class level,
+  are tracked).
+* **Build output that is not recognizable as such**: non-minified copies of sources
+  committed outside `dist/` (lodash's `npm-package/lodash.js`, for example) are analysed
+  like any source, and their functions die again with every rebuild. Vendored libraries
+  (a checked-in `jquery.js`) are analysed too.
+* **TypeScript variance annotations** (`in`/`out` on type parameters, TypeScript 4.7) are
+  not supported by tree-sitter-typescript 0.23.2, the newest official release; files
+  using them parse with structural errors and their deaths are deferred (§4.4
+  "untrusted versions").
 
 ## 5. `chronicle`: the replay
 
@@ -284,9 +350,30 @@ The chain is processed in windows of 512 commits:
    (deduplicated by OID);
 3. *sequential* — feed the commits, in order, to the lifecycle tracker.
 
-Only step 3 is inherently sequential, and it is cheap hash-map matching. The parse
-cache is a two-generation map (`young`/`old`, swapped when `young` is full), a classic
-approximation of LRU without a dependency. Output is **deterministic** regardless of
+Only step 3 is inherently sequential, and it is cheap hash-map matching. The in-memory
+parse cache is a two-generation map (`young`/`old`, 8192 entries each, swapped when
+`young` is full), a classic approximation of LRU without a dependency.
+
+### The persistent parse cache (0.2.0)
+
+Parsing is most of the work (on hugo, 29.6 of 35.5 seconds of single-threaded
+extraction), and the parse of a blob never changes, so it is kept on disk between runs:
+one file per `(blob id, language)` under the operating system's cache directory
+(`$XDG_CACHE_HOME/git-obit`, `~/Library/Caches/git-obit`, `%LOCALAPPDATA%\git-obit\cache`;
+`GIT_OBIT_CACHE_DIR` overrides). Entries are written atomically (temporary file, rename),
+readable by the user only, checksummed, and stored under a directory named after a
+**fingerprint** of everything extraction depends on: the extract sources (embedded at
+compile time; `extract::fingerprint::SOURCES` must list every file of `src/extract/`, a
+test checks it), the crate version, the tree-sitter ABI and the structure of every
+grammar. A change to any of them makes old entries unreachable, so a stale cache cannot
+change results; damaged or foreign entries are discarded and parsed again; failures only
+warn. Parses that hit the time limit are not stored. When a run wrote entries, the
+oldest are deleted beyond `GIT_OBIT_CACHE_MAX_MB` (default 1024).
+
+The invariant "the cache never changes the output" is tested: the same report with an
+empty cache, a warm cache, a cache with damaged entries and `--no-cache` must be
+byte-identical. Reading the repository is the only use of it: the cache lives outside
+the repository and nothing is ever written into it. Output is **deterministic** regardless of
 thread scheduling: parallel steps only produce data that is consumed in chain order.
 
 ## 6. `obituary`
@@ -318,7 +405,13 @@ context may (the file was deleted; the commit killed many functions); otherwise
 (see `CONTRIBUTING.md`).
 
 `--anonymous` replaces author names by "a developer" at fact-gathering time, so no
-renderer can leak a name by accident. E-mail addresses are used for identity only
+renderer can leak a name by accident. Since 0.2.0 it also redacts commit subjects used as
+last words: merge subjects name their source branch or fork ("Merge pull request #7 from
+alice/x"), and any subject can contain an `@mention`, an e-mail address or the name of
+an author of the history. Matching is textual: a one-word author name is replaced only as
+written (an author called "Further" must not turn "further work" into "a developer
+work"), full names ignoring case. A name spelled differently in a subject than in the
+author field, or a handle that is nobody's author name, is not caught. E-mail addresses are used for identity only
 (grouping, mailmap) and never printed.
 
 ## 7. `render`
@@ -351,18 +444,30 @@ F = functions in a changed file, L = lives (functions ever seen).
 
 ### Measured
 
-Release build, AMD Ryzen 7 PRO 8840U (16 threads), warm cache:
+Release builds on a 4-vCPU Intel Xeon cloud machine (Linux, rustc 1.97), ripgrep at
+`3e85c6c` and hugo at `154f96b6d`, `scripts/bench.py` (`--format json -n 1`, the whole
+history is replayed), median wall time of three runs and peak memory:
 
-| Repository | First-parent commits | Wall time | Peak memory |
-|---|---:|---:|---:|
-| hugo (Go) | 9,748 | 5.3 s (32 s with one thread) | 203 MiB |
-| ripgrep (Rust) | 2,245 | 1.3 s | 169 MiB |
-| requests (Python) | 2,670 | 1.1 s | 123 MiB |
-| gson (Java) | 2,082 | 1.0 s | 95 MiB |
+| | ripgrep (2,309 commits) | hugo (9,801 commits) |
+|---|---:|---:|
+| 0.1.0 | 2.84 s · 87 MiB | 11.49 s · 185 MiB |
+| 0.2.0, first run (empty cache, writes it) | 2.98 s · 101 MiB | 12.11 s · 224 MiB |
+| 0.2.0, later runs (warm cache) | **0.15 s** · 63 MiB | **0.69 s** · 196 MiB |
+| 0.2.0, `--no-cache` | 2.69 s · 99 MiB | 11.11 s · 221 MiB |
+| 0.2.0, `--no-cache --exact-renames` | 2.69 s · 100 MiB | 10.82 s · 222 MiB |
 
-On hugo, 23,020 file versions are parsed from 22,390 distinct blobs: the blob cache is not
-the main win (most blobs are unique), parallelism is. Memory is dominated by the parse
-results of the current window and the per-function life records, not by the cache.
+Single-threaded extraction of hugo's whole history (`examples/profile_extract.rs`) takes
+35.5 s, of which tree-sitter parsing is 29.6 s and a bare walk over every node 2.9 s:
+parsing dominates, which is why the cache, not the walker, is the big lever. The
+first run is slower than `--no-cache` by the time it takes to write the cache. Matching
+pass 6 costs about 0.3 s on hugo. Peak memory grew by about a fifth over 0.1.0 because
+parse results now carry the body sketches. On a JavaScript history that commits its
+build (lodash: 2.5 GB of JavaScript in 12,195 distinct file versions) parsing takes
+minutes; only the parse cache helps there.
+
+Within one run the in-memory blob cache saves little, because nearly every changed blob
+is unique (hugo's history at `154f96b6d` has 22,684 distinct ones in supported languages);
+parallelism is the win there, and across runs the persistent cache is.
 
 ## 9. Testing strategy
 
@@ -380,5 +485,5 @@ results of the current window and the per-function life records, not by the cach
 ## 10. Ideas for later
 
 `--lang de` (German obituaries), SVG condolence cards, a "today in history" mode,
-fuzzy rename detection (token-sketch similarity for "renamed and edited"), more
-languages (C, TypeScript, Ruby), `.git-obit.toml` for custom causes of death.
+more languages (C, C#, Ruby), `.git-obit.toml` for custom causes of death, splits and
+merges of functions as events of their own.
