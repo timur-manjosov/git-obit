@@ -7,7 +7,7 @@
 use tree_sitter::Node;
 
 use super::Language;
-use super::walker::{FunctionNode, LanguageExtractor, NodeRole, is_comment, node_text};
+use super::walker::{FunctionNode, LanguageExtractor, NodeRole, is_comment_kind, node_text};
 
 /// How deep [`base_type_name`] unwraps pointers and parentheses.
 const MAX_TYPE_DEPTH: u32 = 8;
@@ -33,8 +33,8 @@ impl LanguageExtractor for GoExtractor {
         &["function_declaration", "method_declaration"]
     }
 
-    fn classify<'tree>(&self, node: Node<'tree>, source: &[u8]) -> NodeRole<'tree> {
-        match node.kind() {
+    fn classify<'tree>(&self, node: Node<'tree>, kind: &str, source: &[u8]) -> NodeRole<'tree> {
+        match kind {
             "function_declaration" => {
                 function(node, source, None).map_or(NodeRole::Other, NodeRole::Function)
             }
@@ -53,8 +53,8 @@ impl LanguageExtractor for GoExtractor {
 
     // `a; b` and two lines are the same program (gofmt turns one into the other), so
     // statement terminators are layout, not code.
-    fn is_ignorable(&self, node: Node<'_>, _source: &[u8]) -> bool {
-        is_comment(node) || matches!(node.kind(), ";" | "\n")
+    fn is_ignorable(&self, node: Node<'_>, kind: &str, _source: &[u8]) -> bool {
+        is_comment_kind(node, kind) || matches!(kind, ";" | "\n")
     }
 }
 

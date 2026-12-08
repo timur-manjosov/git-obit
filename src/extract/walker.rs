@@ -6,7 +6,7 @@
 //! one `classify` function plus tests.
 
 use tree_sitter::Node;
-use xxhash_rust::xxh3::Xxh3;
+use xxhash_rust::xxh3::xxh3_128;
 
 use super::function::MAX_SIGNATURE_CHARS;
 use super::{BodyHash, Function, Language, LineSpan};
@@ -62,9 +62,10 @@ pub trait LanguageExtractor: Sync {
     /// nested functions out of their parent's body hash.
     fn function_kinds(&self) -> &'static [&'static str];
 
-    /// Decides what `node` is. Called for every node of the tree, so check
-    /// `node.kind()` first and return [`NodeRole::Other`] quickly.
-    fn classify<'tree>(&self, node: Node<'tree>, source: &[u8]) -> NodeRole<'tree>;
+    /// Decides what `node` is. Called for every node of the tree, so check `kind` (the
+    /// node's kind, as [`Node::kind`] would return it, but without its cost) first and
+    /// return [`NodeRole::Other`] quickly.
+    fn classify<'tree>(&self, node: Node<'tree>, kind: &str, source: &[u8]) -> NodeRole<'tree>;
 
     /// Whether to look for functions inside function bodies (nested `fn`, inner `def`).
     /// Go and Java have no named nested functions worth tracking, so they say no, which
@@ -73,17 +74,23 @@ pub trait LanguageExtractor: Sync {
         true
     }
 
-    /// Whether `node` is noise that must not influence the body hash: comments by
-    /// default, plus docstrings in Python.
-    fn is_ignorable(&self, node: Node<'_>, _source: &[u8]) -> bool {
-        is_comment(node)
+    /// Whether `node` (of kind `kind`) is noise that must not influence the body hash:
+    /// comments by default, plus docstrings in Python. Called for every node of every body.
+    fn is_ignorable(&self, node: Node<'_>, kind: &str, _source: &[u8]) -> bool {
+        is_comment_kind(node, kind)
     }
 }
 
 /// Whether the node is a comment (of any flavour) according to the grammar.
 #[must_use]
 pub fn is_comment(node: Node<'_>) -> bool {
-    node.is_extra() || node.kind().contains("comment")
+    is_comment_kind(node, node.kind())
+}
+
+/// [`is_comment`] for a node whose kind is already known.
+#[must_use]
+pub fn is_comment_kind(node: Node<'_>, kind: &str) -> bool {
+    node.is_extra() || kind.contains("comment")
 }
 
 /// The source text of a node (lossy: the source is valid UTF-8 by construction, and the
@@ -159,6 +166,7 @@ pub(super) fn collect_functions(
     root: Node<'_>,
     source: &[u8],
 ) -> Extraction {
+    let table = KIND_TABLES.with_borrow_mut(|tables| kind_table(tables, extractor));
     let mut state = WalkState::default();
     // One entry per ancestor currently open, to undo what entering it pushed.
     let mut open_frames: Vec<Frame> = Vec::new();
@@ -166,7 +174,7 @@ pub(super) fn collect_functions(
 
     'walk: loop {
         let node = cursor.node();
-        let (frame, descend) = visit(extractor, node, source, &mut state);
+        let (frame, descend) = visit(extractor, &table, node, source, &mut state);
 
         if descend && cursor.goto_first_child() {
             open_frames.push(frame);
@@ -194,16 +202,17 @@ pub(super) fn collect_functions(
 /// Looks at one node. Returns what was pushed and whether to descend.
 fn visit(
     extractor: &dyn LanguageExtractor,
+    table: &KindTable,
     node: Node<'_>,
     source: &[u8],
     state: &mut WalkState,
 ) -> (Frame, bool) {
     state.note_error_node(node);
-    match extractor.classify(node, source) {
+    match extractor.classify(node, table.name(node), source) {
         NodeRole::Function(found) => {
             let descend = extractor.tracks_nested_functions();
             let name = found.name.clone();
-            let function = build_function(extractor, node, found, &state.scopes, source);
+            let function = build_function(extractor, table, node, found, &state.scopes, source);
             state.functions.push(function);
             if descend {
                 state.scopes.push(name);
@@ -230,12 +239,13 @@ fn visit(
 
 fn build_function(
     extractor: &dyn LanguageExtractor,
+    table: &KindTable,
     node: Node<'_>,
     found: FunctionNode<'_>,
     scopes: &[String],
     source: &[u8],
 ) -> Function {
-    let (body_hash, body_tokens) = hash_body(extractor, found.body, source);
+    let (body_hash, body_tokens) = hash_body(extractor, table, found.body, source);
     Function {
         qualified_name: qualify(scopes, found.qualifier.as_deref(), &found.name, extractor),
         name: found.name,
@@ -288,26 +298,90 @@ fn signature(function: Node<'_>, body: Node<'_>, source: &[u8]) -> String {
 /// are nested functions: editing an inner function must not count as editing the outer
 /// one. Every other node contributes its kind on entry and a close marker on exit, and
 /// every leaf its exact text, so layout is irrelevant while structure and content are not.
-fn hash_body(extractor: &dyn LanguageExtractor, body: Node<'_>, source: &[u8]) -> (BodyHash, u32) {
-    let function_kinds = extractor.function_kinds();
-    let mut hasher = Xxh3::new();
+/// Node kind names and flags by kind id, so the hot loops avoid `Node::kind`, which
+/// measures and validates a C string on every call.
+struct KindTable {
+    names: Vec<Box<str>>,
+    function: Vec<bool>,
+}
+
+impl KindTable {
+    fn new(extractor: &dyn LanguageExtractor) -> Self {
+        let grammar = extractor.grammar();
+        let count = u16::try_from(grammar.node_kind_count()).unwrap_or(u16::MAX);
+        let names: Vec<Box<str>> = (0..count)
+            .map(|id| grammar.node_kind_for_id(id).unwrap_or_default().into())
+            .collect();
+        let function = names
+            .iter()
+            .map(|name| extractor.function_kinds().contains(&&**name))
+            .collect();
+        Self { names, function }
+    }
+
+    fn name<'a>(&'a self, node: Node<'a>) -> &'a str {
+        self.names
+            .get(usize::from(node.kind_id()))
+            .map_or_else(|| node.kind(), |name| name)
+    }
+
+    fn is_function(&self, node: Node<'_>) -> bool {
+        self.function
+            .get(usize::from(node.kind_id()))
+            .copied()
+            .unwrap_or(false)
+    }
+}
+
+type KindTables = Vec<((Language, usize), std::rc::Rc<KindTable>)>;
+
+thread_local! {
+    static KIND_TABLES: std::cell::RefCell<KindTables> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn kind_table(
+    tables: &mut KindTables,
+    extractor: &dyn LanguageExtractor,
+) -> std::rc::Rc<KindTable> {
+    let key = (
+        extractor.language(),
+        extractor.function_kinds().as_ptr() as usize,
+    );
+    if let Some((_, table)) = tables.iter().find(|(k, _)| *k == key) {
+        return std::rc::Rc::clone(table);
+    }
+    let table = std::rc::Rc::new(KindTable::new(extractor));
+    tables.push((key, std::rc::Rc::clone(&table)));
+    table
+}
+
+fn hash_body(
+    extractor: &dyn LanguageExtractor,
+    table: &KindTable,
+    body: Node<'_>,
+    source: &[u8],
+) -> (BodyHash, u32) {
+    // One hash call over a buffer gives the same digest as streaming the pieces, and is
+    // much cheaper than thousands of tiny `update` calls.
+    let mut stream: Vec<u8> = Vec::with_capacity(body.byte_range().len() * 2);
     let mut tokens = 0_u32;
     let mut cursor = body.walk();
 
     'walk: loop {
         let node = cursor.node();
-        let skipped = extractor.is_ignorable(node, source) || function_kinds.contains(&node.kind());
+        let skipped =
+            table.is_function(node) || extractor.is_ignorable(node, table.name(node), source);
         if !skipped {
             if node.child_count() == 0 {
                 let text = source.get(node.byte_range()).unwrap_or_default();
-                hasher.update(text);
-                hasher.update(&[TOKEN_END]);
+                stream.extend_from_slice(text);
+                stream.push(TOKEN_END);
                 if !text.is_empty() {
                     tokens = tokens.saturating_add(1);
                 }
             } else {
-                hasher.update(node.kind().as_bytes());
-                hasher.update(&[NODE_OPEN]);
+                stream.extend_from_slice(table.name(node).as_bytes());
+                stream.push(NODE_OPEN);
                 if cursor.goto_first_child() {
                     continue 'walk;
                 }
@@ -320,8 +394,8 @@ fn hash_body(extractor: &dyn LanguageExtractor, body: Node<'_>, source: &[u8]) -
             if !cursor.goto_parent() {
                 break 'walk;
             }
-            hasher.update(&[NODE_CLOSE]);
+            stream.push(NODE_CLOSE);
         }
     }
-    (BodyHash::from_u128(hasher.digest128()), tokens)
+    (BodyHash::from_u128(xxh3_128(&stream)), tokens)
 }

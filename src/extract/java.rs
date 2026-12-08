@@ -34,8 +34,8 @@ impl LanguageExtractor for JavaExtractor {
         ]
     }
 
-    fn classify<'tree>(&self, node: Node<'tree>, source: &[u8]) -> NodeRole<'tree> {
-        match node.kind() {
+    fn classify<'tree>(&self, node: Node<'tree>, kind: &str, source: &[u8]) -> NodeRole<'tree> {
+        match kind {
             "class_declaration"
             | "interface_declaration"
             | "enum_declaration"

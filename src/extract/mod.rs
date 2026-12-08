@@ -46,7 +46,8 @@ pub use language::Language;
 pub use python::PythonExtractor;
 pub use rust::RustExtractor;
 pub use walker::{
-    FunctionNode, LanguageExtractor, NodeRole, collapse_whitespace, is_comment, node_text,
+    FunctionNode, LanguageExtractor, NodeRole, collapse_whitespace, is_comment, is_comment_kind,
+    node_text,
 };
 
 /// Files larger than this are not parsed. Source files that big are generated or vendored
