@@ -70,7 +70,8 @@ pub struct Census {
     pub files_inhabited: u64,
     /// Mean age of the living, in days.
     pub average_age_days: f64,
-    /// Median age of the living, in days.
+    /// Median age of the living, in whole days: for an even count the mean of the two
+    /// middle ages, rounded down (the field is an integer in the JSON schema).
     pub median_age_days: i64,
     /// Mean lifetime of the dead, in days.
     pub life_expectancy_days: Option<f64>,
@@ -143,10 +144,20 @@ fn mean(values: &[i64]) -> Option<f64> {
     (!values.is_empty()).then(|| values.iter().sum::<i64>() as f64 / values.len() as f64)
 }
 
+/// The median, rounded down to a whole number for an even count (0 for no values).
 fn median(values: &[i64]) -> i64 {
     let mut sorted = values.to_vec();
     sorted.sort_unstable();
-    sorted.get(sorted.len() / 2).copied().unwrap_or(0)
+    let middle = sorted.len() / 2;
+    match (sorted.len() % 2, sorted.get(middle)) {
+        (_, None) => 0,
+        (1, Some(&value)) => value,
+        (_, Some(&upper)) => {
+            let lower = sorted[middle - 1];
+            // Overflow-free; rounds towards zero, which for ages (never negative) is down.
+            lower.midpoint(upper)
+        }
+    }
 }
 
 fn by_language(chronicle: &Chronicle, dead: &[&crate::lifecycle::Life]) -> Vec<LanguageCount> {
@@ -298,6 +309,16 @@ mod tests {
         assert_eq!(mean(&[]), None);
         assert_eq!(median(&[]), 0);
         assert_eq!(median(&[5, 1, 9]), 5);
+        assert_eq!(median(&[7]), 7);
+    }
+
+    #[test]
+    fn the_median_of_an_even_count_is_the_mean_of_the_middle_two() {
+        // 0.1.0 returned the upper middle value (4 and 10 here).
+        assert_eq!(median(&[2, 4]), 3);
+        assert_eq!(median(&[1, 4]), 2, "2.5 days, rounded down");
+        assert_eq!(median(&[10, 1, 3, 100]), 6);
+        assert_eq!(median(&[i64::MAX, i64::MAX]), i64::MAX);
         assert!((mean(&[2, 4]).unwrap() - 3.0).abs() < 1e-9);
     }
 
