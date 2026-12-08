@@ -38,7 +38,8 @@ mod walker;
 pub use error::ExtractError;
 pub use fingerprint::fingerprint;
 pub use function::{
-    BodyHash, Function, LineSpan, MIN_FINGERPRINT_TOKENS, ParseQuality, ParsedFile, SkipReason,
+    BodyHash, BodySketch, Function, LineSpan, MIN_FINGERPRINT_TOKENS, MIN_SKETCH_TOKENS,
+    ParseQuality, ParsedFile, SKETCH_SIZE, SkipReason,
 };
 pub use go::GoExtractor;
 pub use java::JavaExtractor;

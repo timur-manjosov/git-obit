@@ -13,17 +13,32 @@
 //! 3. across files, same qualified name and same body (moved);
 //! 4. same body, different name (renamed, possibly moved too);
 //! 5. across files that already exchanged functions, same qualified name (moved *and*
-//!    edited).
+//!    edited);
+//! 6. optionally, renamed *and* edited: a leftover dead function and a leftover new one, in
+//!    the same file (or in files that exchanged functions), whose bodies are clearly more
+//!    alike than any alternative (see [`FUZZY_MIN_SIMILARITY`]).
 //!
 //! See `docs/DESIGN.md` §4.4 for the reasoning and the known limits.
 
 use std::collections::{HashMap, HashSet};
 
-use crate::extract::{BodyHash, Function};
+use crate::extract::{BodyHash, Function, MIN_SKETCH_TOKENS};
 
 /// Above this many candidate pairs for one body hash, pairing falls back to source order
 /// instead of ranking every combination (guards against quadratic blow-up on generated code).
 const MAX_RANKED_CANDIDATES: usize = 4096;
+
+/// Pass 6 only considers bodies of at least this many tokens: below that, unrelated
+/// functions look alike too easily (and have no sketch).
+pub(super) const FUZZY_MIN_TOKENS: u32 = MIN_SKETCH_TOKENS;
+/// Pass 6 pairs bodies whose estimated trigram similarity (see
+/// [`BodySketch::similarity`](crate::extract::BodySketch::similarity)) is at least this...
+pub(super) const FUZZY_MIN_SIMILARITY: f64 = 0.5;
+/// ...and at least this much higher than the next best candidate on *both* sides.
+pub(super) const FUZZY_MARGIN: f64 = 0.15;
+/// Pass 6 is skipped for a commit that would need more comparisons than this (mass
+/// deletions and generated code): it is a refinement, not worth quadratic time.
+const MAX_FUZZY_COMPARISONS: usize = 4096;
 
 /// A function's address within one commit's input: `(file index, function index)`.
 pub(super) type FuncRef = (usize, usize);
@@ -59,8 +74,8 @@ pub(super) struct Matching {
     pub(super) born: Vec<FuncRef>,
 }
 
-/// Pairs up the functions of all files touched by one commit.
-pub(super) fn match_commit(files: &[FileInput<'_>]) -> Matching {
+/// Pairs up the functions of all files touched by one commit. `fuzzy` enables pass 6.
+pub(super) fn match_commit(files: &[FileInput<'_>], fuzzy: bool) -> Matching {
     let mut matcher = Matcher::new(files);
     matcher.pair_in_file_by_signature();
     matcher.pair_in_file_by_name();
@@ -68,6 +83,9 @@ pub(super) fn match_commit(files: &[FileInput<'_>]) -> Matching {
     matcher.pair_moved_by_name_and_body(&mut evidence);
     matcher.pair_renamed_by_body(&mut evidence);
     matcher.pair_moved_and_edited(&evidence);
+    if fuzzy {
+        matcher.pair_renamed_and_edited(&evidence);
+    }
     matcher.finish()
 }
 
@@ -359,6 +377,74 @@ impl<'f, 'a> Matcher<'f, 'a> {
         }
     }
 
+    /// Pass 6: renamed and edited in the same commit. Only leftovers take part, so every
+    /// earlier pass wins; a pair needs a clear, mutual best match.
+    fn pair_renamed_and_edited(&mut self, evidence: &HashSet<(usize, usize)>) {
+        let big_enough = |function: &Function| function.body_tokens >= FUZZY_MIN_TOKENS;
+        let olds: Vec<FuncRef> = self
+            .eligible_old()
+            .into_iter()
+            .filter(|&at| big_enough(self.old_fn(at)))
+            .collect();
+        let news: Vec<FuncRef> = self
+            .free_new_everywhere()
+            .into_iter()
+            .filter(|&at| big_enough(self.new_fn(at)))
+            .collect();
+        let related =
+            |old: FuncRef, new: FuncRef| old.0 == new.0 || evidence.contains(&(old.0, new.0));
+        let comparisons = olds
+            .iter()
+            .map(|&old| news.iter().filter(|&&new| related(old, new)).count())
+            .sum::<usize>();
+        if comparisons == 0 || comparisons > MAX_FUZZY_COMPARISONS {
+            return;
+        }
+
+        // Every comparison counts towards the margin, also those below the threshold.
+        let mut scores: Vec<(FuncRef, FuncRef, f64)> = Vec::new();
+        for &old in &olds {
+            for &new in news.iter().filter(|&&new| related(old, new)) {
+                let (a, b) = (self.old_fn(old), self.new_fn(new));
+                if a.qualified_name == b.qualified_name {
+                    continue; // Not a rename; passes 2 and 5 had their chance.
+                }
+                let (small, large) = (
+                    a.body_tokens.min(b.body_tokens),
+                    a.body_tokens.max(b.body_tokens),
+                );
+                let similarity = if small.saturating_mul(2) < large {
+                    0.0 // One body is more than twice the other: not an edit.
+                } else {
+                    a.body_sketch.similarity(&b.body_sketch)
+                };
+                scores.push((old, new, similarity));
+            }
+        }
+        // The best and second-best similarity each function reached.
+        let mut top_old: HashMap<FuncRef, TopTwo> = HashMap::new();
+        let mut top_new: HashMap<FuncRef, TopTwo> = HashMap::new();
+        for &(old, new, similarity) in &scores {
+            top_old.entry(old).or_default().offer(similarity);
+            top_new.entry(new).or_default().offer(similarity);
+        }
+        let clear_winner = |top: Option<&TopTwo>, similarity: f64| {
+            top.is_some_and(|top| top.best <= similarity && similarity - top.second >= FUZZY_MARGIN)
+        };
+        let decided: Vec<(FuncRef, FuncRef)> = scores
+            .iter()
+            .filter(|&&(old, new, similarity)| {
+                similarity >= FUZZY_MIN_SIMILARITY
+                    && clear_winner(top_old.get(&old), similarity)
+                    && clear_winner(top_new.get(&new), similarity)
+            })
+            .map(|&(old, new, _)| (old, new))
+            .collect();
+        for (old, new) in decided {
+            self.pair(old, new);
+        }
+    }
+
     fn finish(mut self) -> Matching {
         self.pairs.sort_by_key(|pair| pair.new);
         let held = (0..self.files.len())
@@ -370,6 +456,24 @@ impl<'f, 'a> Matcher<'f, 'a> {
             born: self.free_new_everywhere(),
             held,
             pairs: self.pairs,
+        }
+    }
+}
+
+/// The two highest values seen (a tie for first place makes `second == best`).
+#[derive(Default)]
+struct TopTwo {
+    best: f64,
+    second: f64,
+}
+
+impl TopTwo {
+    fn offer(&mut self, value: f64) {
+        if value > self.best {
+            self.second = self.best;
+            self.best = value;
+        } else if value > self.second {
+            self.second = value;
         }
     }
 }
@@ -390,7 +494,11 @@ fn name_affinity(a: &str, b: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::extract::LineSpan;
+    use crate::extract::{BodySketch, LineSpan};
+
+    fn match_commit_exact(files: &[FileInput<'_>]) -> Matching {
+        match_commit(files, false)
+    }
 
     /// A body long enough to count as a fingerprint.
     const LONG: &str = "a b c d e f g h i j k l m n";
@@ -407,6 +515,7 @@ mod tests {
             lines: LineSpan { start: 1, end: 1 },
             body_hash: BodyHash::of(body),
             body_tokens: u32::try_from(body.split_whitespace().count()).unwrap(),
+            body_sketch: BodySketch::of_tokens(body.split_whitespace().map(str::as_bytes)),
         }
     }
 
@@ -431,7 +540,7 @@ mod tests {
     #[test]
     fn identical_files_pair_everything_in_place() {
         let functions = unchanged_file_means_all_pairs();
-        let matching = match_commit(&[input("f.rs", &functions, &functions, true)]);
+        let matching = match_commit_exact(&[input("f.rs", &functions, &functions, true)]);
         assert_eq!(matching.pairs.len(), 2);
         assert!(matching.dead.is_empty() && matching.born.is_empty() && matching.held.is_empty());
     }
@@ -440,7 +549,7 @@ mod tests {
     fn edited_body_keeps_identity() {
         let old = [function("a", LONG)];
         let new = [function("a", "something else entirely")];
-        let matching = match_commit(&[input("f.rs", &old, &new, true)]);
+        let matching = match_commit_exact(&[input("f.rs", &old, &new, true)]);
         assert_eq!(
             matching.pairs,
             [Pair {
@@ -454,7 +563,7 @@ mod tests {
     fn changed_signature_with_unique_name_keeps_identity() {
         let old = [function_with_signature("a", LONG, "fn a()")];
         let new = [function_with_signature("a", "new body", "fn a(x: u8)")];
-        let matching = match_commit(&[input("f.rs", &old, &new, true)]);
+        let matching = match_commit_exact(&[input("f.rs", &old, &new, true)]);
         assert_eq!(matching.pairs.len(), 1);
     }
 
@@ -469,7 +578,7 @@ mod tests {
             function("sep", "edited unix body"),
             function("sep", "windows body"),
         ];
-        let matching = match_commit(&[input("f.rs", &old, &new, true)]);
+        let matching = match_commit_exact(&[input("f.rs", &old, &new, true)]);
         assert_eq!(
             matching.pairs,
             [
@@ -495,7 +604,7 @@ mod tests {
             function_with_signature("put", "int body", "void put(long x)"),
             function_with_signature("put", "string body", "void put(String x)"),
         ];
-        let matching = match_commit(&[input("A.java", &old, &new, true)]);
+        let matching = match_commit_exact(&[input("A.java", &old, &new, true)]);
         assert_eq!(matching.pairs.len(), 2);
         assert!(matching.dead.is_empty() && matching.born.is_empty());
     }
@@ -511,7 +620,7 @@ mod tests {
             function_with_signature("put", "three", "void put(long x)"),
             function_with_signature("put", "four", "void put(char x)"),
         ];
-        let matching = match_commit(&[input("A.java", &old, &new, true)]);
+        let matching = match_commit_exact(&[input("A.java", &old, &new, true)]);
         assert!(matching.pairs.is_empty());
         assert_eq!(matching.dead.len(), 2);
         assert_eq!(matching.born.len(), 2);
@@ -521,7 +630,7 @@ mod tests {
     fn rename_in_the_same_file_is_found_by_body() {
         let old = [function("parse", LONG)];
         let new = [function("parse_config", LONG)];
-        let matching = match_commit(&[input("f.rs", &old, &new, true)]);
+        let matching = match_commit_exact(&[input("f.rs", &old, &new, true)]);
         assert_eq!(
             matching.pairs,
             [Pair {
@@ -537,20 +646,22 @@ mod tests {
         let old = [function("get_x", "self.x")];
         let new = [function("x", "self.x")];
         assert_eq!(
-            match_commit(&[input("f.rs", &old, &new, true)]).pairs.len(),
+            match_commit_exact(&[input("f.rs", &old, &new, true)])
+                .pairs
+                .len(),
             1
         );
 
         // Two identical trivial functions disappear, one appears: not believable.
         let old = [function("get_x", "self.x"), function("get_y", "self.x")];
         let new = [function("x", "self.x")];
-        let matching = match_commit(&[input("f.rs", &old, &new, true)]);
+        let matching = match_commit_exact(&[input("f.rs", &old, &new, true)]);
         assert!(matching.pairs.is_empty());
 
         // Same trivial body in another file: not believable either.
         let old = [function("get_x", "self.x")];
         let new = [function("x", "self.x")];
-        let matching = match_commit(&[
+        let matching = match_commit_exact(&[
             input("a.rs", &old, &[], true),
             input("b.rs", &[], &new, true),
         ]);
@@ -561,7 +672,7 @@ mod tests {
     fn move_to_another_file_is_found_by_name_and_body() {
         let old = [function("helper", LONG)];
         let new = [function("helper", LONG)];
-        let matching = match_commit(&[
+        let matching = match_commit_exact(&[
             input("a.rs", &old, &[], true),
             input("b.rs", &[], &new, true),
         ]);
@@ -578,7 +689,7 @@ mod tests {
     fn trivial_function_moves_only_when_unique() {
         let old = [function("main", "run")];
         let new = [function("main", "run")];
-        let unique = match_commit(&[
+        let unique = match_commit_exact(&[
             input("a.rs", &old, &[], true),
             input("b.rs", &[], &new, true),
         ]);
@@ -586,7 +697,7 @@ mod tests {
 
         let two_old = [function("main", "run")];
         let two_new = [function("main", "run")];
-        let ambiguous = match_commit(&[
+        let ambiguous = match_commit_exact(&[
             input("a.rs", &old, &[], true),
             input("b.rs", &two_old, &[], true),
             input("c.rs", &[], &new, true),
@@ -599,7 +710,7 @@ mod tests {
     fn move_and_rename_together() {
         let old = [function("old_name", LONG)];
         let new = [function("new_name", LONG)];
-        let matching = match_commit(&[
+        let matching = match_commit_exact(&[
             input("a.rs", &old, &[], true),
             input("b.rs", &[], &new, true),
         ]);
@@ -618,7 +729,7 @@ mod tests {
         let a_old = [function("parse_cfg", LONG)];
         let b_old = [function("render", LONG)];
         let a_new = [function("parse_config", LONG)];
-        let matching = match_commit(&[
+        let matching = match_commit_exact(&[
             input("a.rs", &a_old, &a_new, true),
             input("b.rs", &b_old, &[], true),
         ]);
@@ -637,7 +748,7 @@ mod tests {
         // `kept` moves unchanged (evidence), `edited` moves and changes.
         let old = [function("kept", LONG), function("edited", "old body here")];
         let new = [function("kept", LONG), function("edited", "new body there")];
-        let matching = match_commit(&[
+        let matching = match_commit_exact(&[
             input("old.rs", &old, &[], true),
             input("new.rs", &[], &new, true),
         ]);
@@ -649,7 +760,7 @@ mod tests {
     fn without_evidence_an_edited_function_in_another_file_is_a_death_and_a_birth() {
         let old = [function("edited", "old body here")];
         let new = [function("edited", "new body there")];
-        let matching = match_commit(&[
+        let matching = match_commit_exact(&[
             input("old.rs", &old, &[], true),
             input("new.rs", &[], &new, true),
         ]);
@@ -661,7 +772,7 @@ mod tests {
     fn vanished_functions_of_untrusted_files_are_held_not_killed() {
         let old = [function("a", LONG), function("b", "other body here")];
         let new = [function("a", LONG)];
-        let matching = match_commit(&[input("f.rs", &old, &new, false)]);
+        let matching = match_commit_exact(&[input("f.rs", &old, &new, false)]);
         assert_eq!(matching.held, [(0, 1)]);
         assert!(matching.dead.is_empty());
     }
@@ -670,7 +781,7 @@ mod tests {
     fn held_functions_do_not_feed_cross_file_pairing() {
         let old = [function("helper", LONG)];
         let new = [function("helper", LONG)];
-        let matching = match_commit(&[
+        let matching = match_commit_exact(&[
             input("a.rs", &old, &[], false),
             input("b.rs", &[], &new, true),
         ]);
@@ -683,10 +794,177 @@ mod tests {
     fn everything_unmatched_is_classified_exactly_once() {
         let old = [function("gone", "x y z"), function("stays", LONG)];
         let new = [function("stays", LONG), function("fresh", "p q r")];
-        let matching = match_commit(&[input("f.rs", &old, &new, true)]);
+        let matching = match_commit_exact(&[input("f.rs", &old, &new, true)]);
         assert_eq!(matching.pairs.len(), 1);
         assert_eq!(matching.dead, [(0, 0)]);
         assert_eq!(matching.born, [(0, 1)]);
+    }
+
+    /// A realistic body of `n` statements; `edit` changes statement `edit` only.
+    fn statements(n: usize, edit: Option<usize>) -> String {
+        (0..n)
+            .map(|i| {
+                if Some(i) == edit {
+                    format!("let v{i} = changed ( {i} ) ;")
+                } else {
+                    format!("let v{i} = compute ( v{} , {i} ) ;", i.saturating_sub(1))
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    #[test]
+    fn renamed_and_edited_in_one_commit_pairs_only_with_pass_six() {
+        let old = [function("load_config", &statements(12, None))];
+        let new = [function("read_settings", &statements(12, Some(3)))];
+        let exact = match_commit(&[input("f.rs", &old, &new, true)], false);
+        assert!(exact.pairs.is_empty());
+        let fuzzy = match_commit(&[input("f.rs", &old, &new, true)], true);
+        assert_eq!(
+            fuzzy.pairs,
+            [Pair {
+                old: (0, 0),
+                new: (0, 0)
+            }]
+        );
+        assert!(fuzzy.dead.is_empty() && fuzzy.born.is_empty());
+    }
+
+    #[test]
+    fn pass_six_needs_a_clear_winner_on_both_sides() {
+        // Two near-identical candidates for one dead function: no guess.
+        let old = [function("load_config", &statements(12, None))];
+        let new = [
+            function("read_settings", &statements(12, Some(3))),
+            function("read_options", &statements(12, Some(4))),
+        ];
+        let matching = match_commit(&[input("f.rs", &old, &new, true)], true);
+        assert!(matching.pairs.is_empty());
+        assert_eq!(matching.born.len(), 2);
+    }
+
+    #[test]
+    fn pass_six_ignores_dissimilar_small_and_unrelated_functions() {
+        // Too different.
+        let old = [function("a_long_name", &statements(12, None))];
+        let other: String = (0..12)
+            .map(|i| format!("emit ( \"line {i}\" ) ;"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let new = [function("b_long_name", &other)];
+        assert!(
+            match_commit(&[input("f.rs", &old, &new, true)], true)
+                .pairs
+                .is_empty()
+        );
+
+        // Too small to tell.
+        let old = [function("tiny_a", "let x = compute ( y , 1 ) ; x")];
+        let new = [function("tiny_b", "let x = compute ( y , 2 ) ; x")];
+        assert!(
+            match_commit(&[input("f.rs", &old, &new, true)], true)
+                .pairs
+                .is_empty()
+        );
+
+        // In files that exchanged nothing else.
+        let old = [function("load_config", &statements(12, None))];
+        let new = [function("read_settings", &statements(12, Some(3)))];
+        let matching = match_commit(
+            &[
+                input("a.rs", &old, &[], true),
+                input("b.rs", &[], &new, true),
+            ],
+            true,
+        );
+        assert!(matching.pairs.is_empty());
+    }
+
+    #[test]
+    fn pass_six_follows_files_that_exchanged_functions() {
+        let old = [
+            function("kept", LONG),
+            function("load_config", &statements(12, None)),
+        ];
+        let new = [
+            function("kept", LONG),
+            function("read_settings", &statements(12, Some(3))),
+        ];
+        let matching = match_commit(
+            &[
+                input("a.rs", &old, &[], true),
+                input("b.rs", &[], &new, true),
+            ],
+            true,
+        );
+        assert_eq!(matching.pairs.len(), 2);
+    }
+
+    /// `fillers` unrelated big functions on each side, plus one obvious renamed-and-edited
+    /// pair.
+    fn crowd(fillers: usize) -> (Vec<Function>, Vec<Function>) {
+        let filler = |prefix: &str, i: usize| {
+            let body: String = (0..12)
+                .map(|line| format!("emit ( \"{prefix}{i}x{line}\" ) ;"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            function(&format!("{prefix}_{i}"), &body)
+        };
+        let mut old: Vec<Function> = (0..fillers).map(|i| filler("gone", i)).collect();
+        let mut new: Vec<Function> = (0..fillers).map(|i| filler("fresh", i)).collect();
+        old.push(function("load_config", &statements(12, None)));
+        new.push(function("read_settings", &statements(12, Some(3))));
+        (old, new)
+    }
+
+    #[test]
+    fn pass_six_gives_up_on_mass_changes() {
+        let (old, new) = crowd(10);
+        let matching = match_commit(&[input("f.rs", &old, &new, true)], true);
+        assert_eq!(matching.pairs.len(), 1, "within budget the pair is found");
+
+        // 71 × 71 candidates exceed the comparison budget: nothing is paired by similarity.
+        let (old, new) = crowd(70);
+        let matching = match_commit(&[input("f.rs", &old, &new, true)], true);
+        assert!(matching.pairs.is_empty());
+    }
+
+    #[test]
+    fn pass_six_does_not_depend_on_source_order() {
+        let olds = [
+            function("load_config", &statements(12, None)),
+            function(
+                "render_page",
+                &statements(20, None).replace("compute", "draw"),
+            ),
+        ];
+        let news = [
+            function("read_settings", &statements(12, Some(3))),
+            function(
+                "paint_page",
+                &statements(20, Some(7)).replace("compute", "draw"),
+            ),
+        ];
+        let named = |matching: &Matching, news: &[Function]| {
+            let mut pairs: Vec<(String, String)> = matching
+                .pairs
+                .iter()
+                .map(|pair| {
+                    (
+                        olds[pair.old.1].qualified_name.clone(),
+                        news[pair.new.1].qualified_name.clone(),
+                    )
+                })
+                .collect();
+            pairs.sort();
+            pairs
+        };
+        let forward = match_commit(&[input("f.rs", &olds, &news, true)], true);
+        let reversed = [news[1].clone(), news[0].clone()];
+        let backward = match_commit(&[input("f.rs", &olds, &reversed, true)], true);
+        assert_eq!(forward.pairs.len(), 2);
+        assert_eq!(named(&forward, &news), named(&backward, &reversed));
     }
 
     #[test]

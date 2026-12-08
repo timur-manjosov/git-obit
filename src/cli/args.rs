@@ -98,6 +98,11 @@ pub struct Args {
     )]
     pub limit: Option<usize>,
 
+    /// Only recognize renames that kept the body exactly. By default a function that was
+    /// renamed and edited in the same commit is recognized by the similarity of its body.
+    #[arg(long)]
+    pub exact_renames: bool,
+
     /// Do not read or write the parse cache (results are identical, only slower).
     #[arg(long)]
     pub no_cache: bool,

@@ -9,7 +9,7 @@ use super::store::{CacheSettings, Store};
 use super::{Chronicle, ChronicleError, ReplayStats, WINDOW_COMMITS, window};
 
 /// What to analyse.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Options {
     /// Replay the first-parent history of this commit instead of `HEAD`'s.
     pub tip: Option<CommitId>,
@@ -28,6 +28,23 @@ pub struct Options {
     /// Keep parse results on disk between runs. `None` (the default) parses everything
     /// afresh; the output is the same either way.
     pub cache: Option<CacheSettings>,
+    /// Recognize functions renamed *and* edited in one commit by the similarity of their
+    /// bodies (on by default). Off, only renames that keep the body exactly are seen, as
+    /// in git-obit 0.1.0.
+    pub fuzzy_renames: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            tip: None,
+            max_commits: None,
+            paths: Vec::new(),
+            languages: Vec::new(),
+            cache: None,
+            fuzzy_renames: true,
+        }
+    }
 }
 
 impl Options {
@@ -87,7 +104,7 @@ pub fn build(
             .ok()
     });
 
-    let mut tracker = Tracker::new();
+    let mut tracker = Tracker::new().with_fuzzy_renames(options.fuzzy_renames);
     let mut cache = ParseCache::default();
     let mut stats = ReplayStats {
         commits: chain.commits.len(),

@@ -73,6 +73,7 @@ pub fn run(args: &Args, output: &mut Output<'_>) -> Result<(), CliError> {
         paths,
         languages: args.languages(),
         cache: cache_settings(args, output)?,
+        fuzzy_renames: !args.exact_renames,
     };
     let chronicle = replay(&repository, &options, output.show_progress)?;
     for warning in chronicle.warnings() {

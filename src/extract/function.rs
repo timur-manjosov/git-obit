@@ -11,6 +11,13 @@ use super::Language;
 /// The braces of a body count as tokens, so 12 means "about ten meaningful tokens".
 pub const MIN_FINGERPRINT_TOKENS: u32 = 12;
 
+/// How many shingle hashes a [`BodySketch`] keeps.
+pub const SKETCH_SIZE: usize = 32;
+
+/// Bodies with fewer tokens than this get an empty [`BodySketch`]: they are too small for
+/// similarity to identify them, and most functions are that small.
+pub const MIN_SKETCH_TOKENS: u32 = 24;
+
 /// A signature longer than this (in characters) is cut, to bound memory on generated code.
 pub(super) const MAX_SIGNATURE_CHARS: usize = 300;
 
@@ -50,6 +57,125 @@ impl BodyHash {
     pub fn as_u128(self) -> u128 {
         self.0
     }
+}
+
+/// A small summary of a body's token trigrams (a bottom-k `MinHash` sketch), to estimate how
+/// alike two *different* bodies are.
+///
+/// The body hash tells equal bodies apart from unequal ones; the sketch says how unequal.
+/// It keeps the [`SKETCH_SIZE`] smallest distinct 32-bit hashes of the body's overlapping
+/// three-token sequences (fewer for short bodies, which are then described exactly).
+///
+/// ```
+/// use git_obit::extract::BodySketch;
+///
+/// let words = |text: &str| BodySketch::of_tokens(text.split_whitespace().map(str::as_bytes));
+/// let a = words("let total = items . iter ( ) . map ( price ) . sum ( ) ;");
+/// let b = words("let total = items . iter ( ) . map ( cost ) . sum ( ) ;");
+/// let c = words("return Err ( Error :: NotFound ( path ) ) ;");
+/// assert_eq!(a.similarity(&a), 1.0);
+/// assert!(a.similarity(&b) > 0.5);
+/// assert_eq!(a.similarity(&c), 0.0);
+/// ```
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub struct BodySketch(Box<[u32]>);
+
+impl BodySketch {
+    /// Sketches a sequence of tokens.
+    #[must_use]
+    pub fn of_tokens<'t>(tokens: impl IntoIterator<Item = &'t [u8]>) -> Self {
+        let hashes: Vec<u64> = tokens.into_iter().map(xxhash_rust::xxh3::xxh3_64).collect();
+        Self::of_token_hashes(&hashes)
+    }
+
+    /// Sketches a sequence of token hashes (one 64-bit hash per token).
+    #[must_use]
+    pub fn of_token_hashes(tokens: &[u64]) -> Self {
+        let mut smallest: Vec<u32> = Vec::with_capacity(SKETCH_SIZE + 1);
+        let mut add = |shingle: u64| {
+            // The high half of a well-mixed 64-bit value is a uniform 32-bit hash.
+            let value = (mix(shingle) >> 32) as u32;
+            if smallest.len() == SKETCH_SIZE && smallest.last().is_some_and(|&max| value >= max) {
+                return;
+            }
+            if let Err(at) = smallest.binary_search(&value) {
+                smallest.insert(at, value);
+                smallest.truncate(SKETCH_SIZE);
+            }
+        };
+        match tokens {
+            [] => {}
+            [one] => add(*one),
+            [a, b] => add(a.rotate_left(21) ^ *b),
+            _ => {
+                for window in tokens.windows(3) {
+                    add(window[0].rotate_left(42) ^ window[1].rotate_left(21) ^ window[2]);
+                }
+            }
+        }
+        Self(smallest.into_boxed_slice())
+    }
+
+    /// Rebuilds a sketch from [`as_slice`](Self::as_slice) (for caches). `None` unless the
+    /// values are strictly increasing and at most [`SKETCH_SIZE`].
+    #[must_use]
+    pub fn from_sorted(values: Vec<u32>) -> Option<Self> {
+        let valid = values.len() <= SKETCH_SIZE && values.windows(2).all(|pair| pair[0] < pair[1]);
+        valid.then(|| Self(values.into_boxed_slice()))
+    }
+
+    /// The kept hashes, in increasing order.
+    #[must_use]
+    pub fn as_slice(&self) -> &[u32] {
+        &self.0
+    }
+
+    /// The estimated Jaccard similarity of the two bodies' trigram sets, from 0.0 (nothing
+    /// in common) to 1.0 (the same set). Exact when both bodies are short.
+    #[must_use]
+    pub fn similarity(&self, other: &Self) -> f64 {
+        let (mut mine, mut theirs) = (self.0.iter().peekable(), other.0.iter().peekable());
+        let (mut union, mut shared) = (0_u32, 0_u32);
+        // Walk the merged order of both sets: the SKETCH_SIZE smallest values of the union
+        // are a uniform sample of it, and each is known to be in this set, the other, or both.
+        while (union as usize) < SKETCH_SIZE {
+            match (mine.peek(), theirs.peek()) {
+                (None, None) => break,
+                (Some(left), Some(right)) if left == right => {
+                    shared += 1;
+                    mine.next();
+                    theirs.next();
+                }
+                (Some(left), Some(right)) if left < right => {
+                    mine.next();
+                }
+                (Some(_), None) => {
+                    mine.next();
+                }
+                (_, Some(_)) => {
+                    theirs.next();
+                }
+            }
+            union += 1;
+        }
+        if union == 0 {
+            return 0.0;
+        }
+        f64::from(shared) / f64::from(union)
+    }
+}
+
+impl fmt::Debug for BodySketch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "BodySketch({} values)", self.0.len())
+    }
+}
+
+/// A 64-bit finalizer (from SplitMix64): spreads every input bit over the output.
+fn mix(mut x: u64) -> u64 {
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
 }
 
 impl fmt::Display for BodyHash {
@@ -104,6 +230,8 @@ pub struct Function {
     pub body_hash: BodyHash,
     /// Number of tokens in the body (comments excluded).
     pub body_tokens: u32,
+    /// What the body looks like, to recognize it after an edit.
+    pub body_sketch: BodySketch,
 }
 
 impl Function {
@@ -233,6 +361,7 @@ mod tests {
             lines: LineSpan { start: 1, end: 1 },
             body_hash: BodyHash::of(""),
             body_tokens: 0,
+            body_sketch: BodySketch::default(),
         }
     }
 

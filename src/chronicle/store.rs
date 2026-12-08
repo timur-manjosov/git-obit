@@ -42,7 +42,8 @@ use xxhash_rust::xxh3::{xxh3_64, xxh3_128};
 
 use super::cache::ParseKey;
 use crate::extract::{
-    BodyHash, Function, Language, LineSpan, ParseQuality, ParsedFile, SkipReason, fingerprint,
+    BodyHash, BodySketch, Function, Language, LineSpan, ParseQuality, ParsedFile, SkipReason,
+    fingerprint,
 };
 
 /// Start of every entry file.
@@ -56,7 +57,7 @@ const STALE_TEMPORARY: Duration = Duration::from_secs(3600);
 /// After exceeding the size limit, entries are removed until the cache is this fraction of it.
 const EVICTION_TARGET: f64 = 0.8;
 /// The smallest possible encoded function, used to reject absurd counts before allocating.
-const MIN_ENCODED_FUNCTION: usize = 4 * 3 + 4 * 2 + 16 + 4;
+const MIN_ENCODED_FUNCTION: usize = 4 * 3 + 4 * 2 + 16 + 4 + 1;
 
 /// Where and how big.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -389,6 +390,11 @@ fn encode(parsed: &ParsedFile, version: u128, (blob, language): ParseKey) -> Vec
         out.extend_from_slice(&function.lines.end.to_le_bytes());
         out.extend_from_slice(&function.body_hash.as_u128().to_le_bytes());
         out.extend_from_slice(&function.body_tokens.to_le_bytes());
+        let sketch = function.body_sketch.as_slice();
+        out.push(u8::try_from(sketch.len()).unwrap_or(u8::MAX));
+        for value in sketch {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
     }
     let checksum = xxh3_64(&out);
     out.extend_from_slice(&checksum.to_le_bytes());
@@ -462,6 +468,13 @@ fn decode(bytes: &[u8], version: u128, (blob, language): ParseKey) -> Option<Par
             },
             body_hash: BodyHash::from_u128(cursor.u128()?),
             body_tokens: cursor.u32()?,
+            body_sketch: {
+                let length = usize::from(cursor.u8()?);
+                let values = (0..length)
+                    .map(|_| cursor.u32())
+                    .collect::<Option<Vec<u32>>>()?;
+                BodySketch::from_sorted(values)?
+            },
         });
     }
     if !cursor.bytes.is_empty() {

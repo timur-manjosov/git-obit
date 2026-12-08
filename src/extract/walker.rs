@@ -6,10 +6,10 @@
 //! one `classify` function plus tests.
 
 use tree_sitter::Node;
-use xxhash_rust::xxh3::xxh3_128;
+use xxhash_rust::xxh3::{xxh3_64, xxh3_128};
 
-use super::function::MAX_SIGNATURE_CHARS;
-use super::{BodyHash, Function, Language, LineSpan};
+use super::function::{MAX_SIGNATURE_CHARS, MIN_SKETCH_TOKENS};
+use super::{BodyHash, BodySketch, Function, Language, LineSpan};
 
 // Markers mixed into the body hash so that tree *shape* is part of it, not only the
 // sequence of tokens. Without them `if x: a()` / `b()` and `if x: a(); b()` would collide.
@@ -245,7 +245,7 @@ fn build_function(
     scopes: &[String],
     source: &[u8],
 ) -> Function {
-    let (body_hash, body_tokens) = hash_body(extractor, table, found.body, source);
+    let (body_hash, body_tokens, body_sketch) = hash_body(extractor, table, found.body, source);
     Function {
         qualified_name: qualify(scopes, found.qualifier.as_deref(), &found.name, extractor),
         name: found.name,
@@ -256,6 +256,7 @@ fn build_function(
         },
         body_hash,
         body_tokens,
+        body_sketch,
     }
 }
 
@@ -360,11 +361,13 @@ fn hash_body(
     table: &KindTable,
     body: Node<'_>,
     source: &[u8],
-) -> (BodyHash, u32) {
+) -> (BodyHash, u32, BodySketch) {
     // One hash call over a buffer gives the same digest as streaming the pieces, and is
     // much cheaper than thousands of tiny `update` calls.
     let mut stream: Vec<u8> = Vec::with_capacity(body.byte_range().len() * 2);
     let mut tokens = 0_u32;
+    // The sketch sees the same tokens as the hash, without the tree structure.
+    let mut token_hashes: Vec<u64> = Vec::new();
     let mut cursor = body.walk();
 
     'walk: loop {
@@ -378,6 +381,7 @@ fn hash_body(
                 stream.push(TOKEN_END);
                 if !text.is_empty() {
                     tokens = tokens.saturating_add(1);
+                    token_hashes.push(xxh3_64(text));
                 }
             } else {
                 stream.extend_from_slice(table.name(node).as_bytes());
@@ -397,5 +401,13 @@ fn hash_body(
             stream.push(NODE_CLOSE);
         }
     }
-    (BodyHash::from_u128(xxh3_128(&stream)), tokens)
+    (
+        BodyHash::from_u128(xxh3_128(&stream)),
+        tokens,
+        if tokens < MIN_SKETCH_TOKENS {
+            BodySketch::default()
+        } else {
+            BodySketch::of_token_hashes(&token_hashes)
+        },
+    )
 }

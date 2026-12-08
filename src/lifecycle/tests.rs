@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crate::extract::{
-    BodyHash, Function, Language, LineSpan, ParseQuality, ParsedFile, SkipReason,
+    BodyHash, BodySketch, Function, Language, LineSpan, ParseQuality, ParsedFile, SkipReason,
 };
 
 use super::*;
@@ -46,6 +46,7 @@ fn function_with_signature(
         },
         body_hash: BodyHash::of(body),
         body_tokens: u32::try_from(body.split_whitespace().count()).unwrap(),
+        body_sketch: BodySketch::of_tokens(body.split_whitespace().map(str::as_bytes)),
     }
 }
 
