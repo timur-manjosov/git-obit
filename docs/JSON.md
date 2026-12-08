@@ -8,6 +8,22 @@ A breaking change bumps `schema_version`.
 * Dates are `YYYY-MM-DD` in the *author's own* local time (the offset recorded in the
   commit), like `git log`.
 * Ids are full 40-hex commit ids; `short_commit` is the 7-character abbreviation.
+* Treat unknown enum values (a new language, a new cause of death) as you would an unknown
+  field: later versions may add them.
+
+### Changes in 0.2.0
+
+All additive or clarifications; `schema_version` stays `1`.
+
+* `function.language` can also be `"javascript"`, `"typescript"` or `"tsx"`.
+* A revision range (`git obit v1.0..v2.0`) limits which deaths are in scope, like
+  `--since`/`--until`: `total_deaths`, the census, the graveyard and the hall of fame count
+  only deaths in commits of the range. Lives are still traced from the first commit, so
+  ages and births do not change. The range itself is not echoed in the document.
+* `life.former_names` now also lists names a function had before a rename that edited it
+  in the same commit (recognized by body similarity); `--exact-renames` turns that off.
+* `census.median_age_days`: for an even number of living functions, the mean of the two
+  middle ages, rounded down to a whole day (0.1.0 took the upper middle value).
 
 ## Envelope
 
@@ -31,7 +47,7 @@ Written for the default mode (most recent deaths) and for `--name`.
 | `repository.name` | string | The repository's directory name. |
 | `repository.history` | `"complete"` \| `"shallow"` \| `"truncated"` | Whether the records reach back to the first commit. Shallow clones and `--max-commits` make ages lower bounds. |
 | `repository.commits_analyzed` | integer | Commits replayed. |
-| `total_deaths` | integer | Deaths in scope (matches for `--name`); `obituaries` may hold fewer (`-n`). |
+| `total_deaths` | integer | Deaths in scope (for `--name`: the number of matching functions, living ones included, or with a range or a date window only those that died in it); `obituaries` may hold fewer (`-n`). In scope means: in the revision range and the `--since`/`--until` window, if given. |
 | `obituaries` | array | Newest death first. |
 
 Each element of `obituaries`:
@@ -41,7 +57,7 @@ Each element of `obituaries`:
 | `status` | `"deceased"` \| `"living"` | `--name` on a living function yields a status report. |
 | `function.name` | string | Simple name, e.g. `parse_config`. |
 | `function.qualified_name` | string | Scope-qualified: `Config::parse_config`, `<Config as Display>::fmt`, `Config.parse`, `Outer.Inner.method`. |
-| `function.language` | `"rust"` \| `"python"` \| `"go"` \| `"java"` | |
+| `function.language` | `"rust"` \| `"python"` \| `"go"` \| `"java"` \| `"javascript"` \| `"typescript"` \| `"tsx"` | The last three since 0.2.0. |
 | `function.path` | string | The file it lived in at the end. |
 | `function.signature` | string | Declaration text, whitespace collapsed. |
 | `function.visibility` | `"public"` \| `"private"` \| `"unknown"` | Heuristic, per language. |
@@ -113,14 +129,14 @@ New slugs may appear in later versions: treat unknown values as `unknown`.
 
 A real, abridged document: the death of `Formats.FromFilename` in
 [gohugoio/hugo](https://github.com/gohugoio/hugo/commit/8d19f5a78b88db795cfc5e406eaec19816e8c65e),
-produced with `git obit --name Formats.FromFilename --format json --anonymous`
+produced by git-obit 0.2.0 with `git obit 68434ddaf4 --name Formats.FromFilename --format json --anonymous`
 (`text` shortened; the real output contains the full prose).
 
 ```json
 {
   "schema_version": 1,
   "tool": "git-obit",
-  "tool_version": "0.1.0",
+  "tool_version": "0.2.0",
   "command": "obituaries",
   "repository": {
     "name": "hugo",
@@ -191,14 +207,14 @@ produced with `git obit --name Formats.FromFilename --format json --anonymous`
           ]
         },
         "predeceased": {
-          "total": 4,
+          "total": 2,
           "featured": [
             {
               "name": "DecodeFormats",
               "relation": "younger"
             },
             {
-              "name": "GetFormats",
+              "name": "GetFormat",
               "relation": "older"
             }
           ]
