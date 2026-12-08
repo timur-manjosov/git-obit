@@ -48,6 +48,9 @@ pub fn run(args: &Args, output: &mut Output<'_>) -> Result<(), CliError> {
     if args.clear_cache {
         return clear_parse_cache(output);
     }
+    if let Some(what) = args.generate {
+        return Ok(super::generate::write(what, output.out)?);
+    }
     let mut window = Window::parse(args.since.as_deref(), args.until.as_deref())?;
     // Without `-C`, behave like any git subcommand: `GIT_DIR` first, then discovery from
     // the current directory. With `-C`, the user named the repository; that wins.

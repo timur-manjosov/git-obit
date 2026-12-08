@@ -7,10 +7,11 @@
 mod app;
 mod args;
 mod error;
+mod generate;
 mod search;
 pub mod terminal;
 
 pub use app::{Output, run};
-pub use args::{Args, ColorArg, FormatArg, LanguageArg, Mode};
+pub use args::{Args, ColorArg, FormatArg, GenerateArg, LanguageArg, Mode};
 pub use error::CliError;
 pub use search::{find as find_functions, suggestions};

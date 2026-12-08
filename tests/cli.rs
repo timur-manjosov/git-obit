@@ -350,6 +350,30 @@ fn modes_are_mutually_exclusive_and_help_works() {
 }
 
 #[test]
+fn generate_writes_a_man_page_and_completions_without_a_repository() {
+    let outside = tempfile::tempdir().unwrap();
+    binary()
+        .current_dir(outside.path())
+        .env("GIT_CEILING_DIRECTORIES", outside.path())
+        .args(["--generate", "man"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(".TH git-obit 1"))
+        .stdout(predicate::str::contains(env!("CARGO_PKG_VERSION")));
+    binary()
+        .current_dir(outside.path())
+        .args(["--generate", "complete-fish"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("complete -c git-obit"));
+    binary()
+        .args(["--generate", "man", "--census"])
+        .assert()
+        .failure()
+        .code(2);
+}
+
+#[test]
 fn the_same_run_twice_gives_byte_identical_output() {
     let repo = story_repo();
     let first = stdout_of(&mut obit(repo.path()));

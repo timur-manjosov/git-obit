@@ -24,8 +24,8 @@ use crate::render::Format;
     version,
     about = "Obituaries for deleted code",
     after_help = "Run as `git obit` once the git-obit binary is on your PATH. \
-                  (`git obit --help` is intercepted by git, which looks for a man page: \
-                  use `git obit -h` or `git-obit --help`.)",
+                  `git obit --help` is answered by git, which opens the man page: install it \
+                  with `git-obit --generate man` (see the README). `git obit -h` always works.",
     group(
         ArgGroup::new("mode")
             .args(["name", "graveyard", "hall_of_fame", "census"])
@@ -113,6 +113,12 @@ pub struct Args {
     #[arg(long, exclusive = true)]
     pub clear_cache: bool,
 
+    /// Write a man page (`man`) or a shell completion script (`complete-bash`,
+    /// `complete-zsh`, `complete-fish`, `complete-powershell`, `complete-elvish`) to
+    /// standard output and exit.
+    #[arg(long, value_enum, exclusive = true, value_name = "WHAT")]
+    pub generate: Option<GenerateArg>,
+
     /// When to use colour.
     #[arg(long, value_enum, default_value_t = ColorArg::Auto, value_name = "WHEN")]
     pub color: ColorArg,
@@ -172,6 +178,24 @@ impl LanguageArg {
             Self::Typescript => &[Language::TypeScript, Language::Tsx],
         }
     }
+}
+
+/// What `--generate` writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+pub enum GenerateArg {
+    /// The man page, git-obit(1), in roff.
+    Man,
+    /// Completions for bash.
+    CompleteBash,
+    /// Completions for zsh.
+    CompleteZsh,
+    /// Completions for fish.
+    CompleteFish,
+    /// Completions for PowerShell.
+    #[value(name = "complete-powershell")]
+    CompletePowerShell,
+    /// Completions for elvish.
+    CompleteElvish,
 }
 
 /// The formats of `--format`.
