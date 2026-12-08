@@ -24,6 +24,7 @@ use super::{Language, extractor_for};
 /// The source files of the extraction layer. `every_extract_source_is_fingerprinted`
 /// fails if a file is added to `src/extract/` without being listed here.
 const SOURCES: &[(&str, &str)] = &[
+    ("ecmascript.rs", include_str!("ecmascript.rs")),
     ("error.rs", include_str!("error.rs")),
     ("fingerprint.rs", include_str!("fingerprint.rs")),
     ("function.rs", include_str!("function.rs")),

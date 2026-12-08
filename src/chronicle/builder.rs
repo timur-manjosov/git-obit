@@ -58,10 +58,13 @@ impl Options {
         let known = Language::ALL
             .iter()
             .flat_map(|language| language.extensions());
-        Ok(
-            PathFilter::new(extensions.copied(), &self.paths)?
-                .with_known_extensions(known.copied()),
-        )
+        let build_output = Language::ALL
+            .iter()
+            .filter(|language| language.skips_dist_directories())
+            .flat_map(|language| language.extensions());
+        Ok(PathFilter::new(extensions.copied(), &self.paths)?
+            .with_known_extensions(known.copied())
+            .with_build_output_skipped(build_output.copied()))
     }
 }
 

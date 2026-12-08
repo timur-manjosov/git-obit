@@ -153,15 +153,23 @@ pub enum LanguageArg {
     Go,
     /// Java
     Java,
+    /// JavaScript (.js .jsx .mjs .cjs)
+    Javascript,
+    /// TypeScript (.ts .mts .cts .tsx)
+    Typescript,
 }
 
-impl From<LanguageArg> for Language {
-    fn from(arg: LanguageArg) -> Self {
-        match arg {
-            LanguageArg::Rust => Self::Rust,
-            LanguageArg::Python => Self::Python,
-            LanguageArg::Go => Self::Go,
-            LanguageArg::Java => Self::Java,
+impl LanguageArg {
+    /// The languages this choice stands for: `typescript` means TypeScript and TSX.
+    #[must_use]
+    pub fn languages(self) -> &'static [Language] {
+        match self {
+            Self::Rust => &[Language::Rust],
+            Self::Python => &[Language::Python],
+            Self::Go => &[Language::Go],
+            Self::Java => &[Language::Java],
+            Self::Javascript => &[Language::JavaScript],
+            Self::Typescript => &[Language::TypeScript, Language::Tsx],
         }
     }
 }
@@ -233,7 +241,14 @@ impl Args {
     /// The languages to look at; empty means all.
     #[must_use]
     pub fn languages(&self) -> Vec<Language> {
-        self.lang.iter().copied().map(Language::from).collect()
+        let mut languages: Vec<Language> = self
+            .lang
+            .iter()
+            .flat_map(|arg| arg.languages().iter().copied())
+            .collect();
+        languages.sort_unstable();
+        languages.dedup();
+        languages
     }
 }
 

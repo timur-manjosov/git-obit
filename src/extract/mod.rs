@@ -23,6 +23,7 @@
 //! elsewhere [`ParseQuality::SyntaxErrors`] (a declaration may have been swallowed).
 //! Non-UTF-8 sources are transcoded first (see the `source` module for the rules).
 
+mod ecmascript;
 mod error;
 mod fingerprint;
 mod function;
@@ -35,6 +36,7 @@ mod rust;
 mod source;
 mod walker;
 
+pub use ecmascript::{JavaScriptExtractor, TsxExtractor, TypeScriptExtractor, looks_generated};
 pub use error::ExtractError;
 pub use fingerprint::fingerprint;
 pub use function::{
@@ -63,6 +65,9 @@ pub fn extractor_for(language: Language) -> &'static dyn LanguageExtractor {
         Language::Python => &PythonExtractor,
         Language::Go => &GoExtractor,
         Language::Java => &JavaExtractor,
+        Language::JavaScript => &JavaScriptExtractor,
+        Language::TypeScript => &TypeScriptExtractor,
+        Language::Tsx => &TsxExtractor,
     }
 }
 
@@ -93,6 +98,9 @@ pub fn extract_with(
     let source::Decoded::Text(text) = source::decode(bytes) else {
         return Ok(ParsedFile::skipped(language, SkipReason::Binary));
     };
+    if extractor.looks_generated(&text) {
+        return Ok(ParsedFile::skipped(language, SkipReason::Generated));
+    }
     let Some(tree) = parser::parse(extractor, text.as_bytes())? else {
         return Ok(ParsedFile::skipped(language, SkipReason::TimedOut));
     };
@@ -189,6 +197,12 @@ mod tests {
             (Language::Python, "def sample():\n    work()\n"),
             (Language::Go, "package p\nfunc sample() { work() }\n"),
             (Language::Java, "class A { void sample() { work(); } }"),
+            (Language::JavaScript, "function sample() { work(); }"),
+            (Language::TypeScript, "function sample(): void { work(); }"),
+            (
+                Language::Tsx,
+                "function sample() { return <b>{work()}</b>; }",
+            ),
         ];
         for (language, source) in samples {
             let file = extract(language, source.as_bytes()).unwrap();

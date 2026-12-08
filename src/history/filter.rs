@@ -32,6 +32,9 @@ pub struct PathFilter {
     /// is nothing here to analyse".
     known_extensions: BTreeSet<String>,
     pathspecs: Vec<PathSpec>,
+    /// Extensions whose files under a `dist/` directory are build output and left out,
+    /// unless a pattern names a `dist` directory itself.
+    build_output_extensions: BTreeSet<String>,
 }
 
 /// What a [`PathFilter`] says about one path.
@@ -78,6 +81,7 @@ impl PathFilter {
             known_extensions: extensions.clone(),
             extensions,
             pathspecs,
+            build_output_extensions: BTreeSet::new(),
         })
     }
 
@@ -97,6 +101,40 @@ impl PathFilter {
         self
     }
 
+    /// Leaves out files with these extensions that lie under a directory called `dist`
+    /// (build output), counting them as [`Verdict::Excluded`]. A `--path` pattern with a
+    /// `dist` component turns this off: whoever asks for `dist/` gets it.
+    ///
+    /// ```
+    /// use git_obit::history::PathFilter;
+    ///
+    /// let filter = PathFilter::new(["js", "rs"], &[]).unwrap().with_build_output_skipped(["js"]);
+    /// assert!(filter.accepts("src/index.js"));
+    /// assert!(!filter.accepts("dist/index.js"));
+    /// assert!(!filter.accepts("packages/core/dist/index.js"));
+    /// assert!(filter.accepts("dist/main.rs"));
+    /// assert!(filter.accepts("distribution/index.js"));
+    ///
+    /// let asked = PathFilter::new(["js"], &["dist".to_owned()]).unwrap().with_build_output_skipped(["js"]);
+    /// assert!(asked.accepts("dist/index.js"));
+    /// ```
+    #[must_use]
+    pub fn with_build_output_skipped<I, S>(mut self, extensions: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        let names_dist = self.pathspecs.iter().any(PathSpec::names_dist);
+        if !names_dist {
+            self.build_output_extensions.extend(
+                extensions
+                    .into_iter()
+                    .map(|ext| ext.as_ref().to_ascii_lowercase()),
+            );
+        }
+        self
+    }
+
     /// Classifies a repository-relative path.
     #[must_use]
     pub fn verdict(&self, path: &str) -> Verdict {
@@ -113,7 +151,16 @@ impl PathFilter {
     #[must_use]
     pub fn accepts(&self, path: &str) -> bool {
         self.accepts_extension(path.as_bytes())
+            && !self.is_build_output(path)
             && (self.pathspecs.is_empty() || self.pathspecs.iter().any(|spec| spec.matches(path)))
+    }
+
+    fn is_build_output(&self, path: &str) -> bool {
+        !self.build_output_extensions.is_empty()
+            && has_extension_in(&self.build_output_extensions, path.as_bytes())
+            && path
+                .rsplit_once('/')
+                .is_some_and(|(directories, _)| directories.split('/').any(|dir| dir == "dist"))
     }
 
     /// Cheap pre-check on raw bytes, so unsupported files never get a `String` allocated.
@@ -242,6 +289,16 @@ impl PathSpec {
         } else {
             Ok(Self::Prefix(normalized.trim_end_matches('/').to_owned()))
         }
+    }
+
+    /// Whether the pattern itself goes into a directory called `dist`.
+    fn names_dist(&self) -> bool {
+        let text = match self {
+            Self::Prefix(prefix) => prefix.as_str(),
+            Self::Glob(matcher) => matcher.glob().glob(),
+            Self::Everything => return false,
+        };
+        text.split('/').any(|part| part == "dist")
     }
 
     fn matches(&self, path: &str) -> bool {

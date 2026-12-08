@@ -194,6 +194,11 @@ fn ensure_something_was_analysed(chronicle: &Chronicle, args: &Args) -> Result<(
             let languages: Vec<&str> = args.languages().iter().map(|l| l.slug()).collect();
             filters.push(format!("--lang {}", languages.join(",")));
         }
+        if filters.is_empty() {
+            return Err(CliError::OnlyBuildOutput {
+                excluded: stats.excluded_file_versions,
+            });
+        }
         return Err(CliError::NothingMatched {
             filters: filters.join(" "),
             excluded: stats.excluded_file_versions,

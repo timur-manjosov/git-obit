@@ -74,6 +74,12 @@ pub trait LanguageExtractor: Sync {
         true
     }
 
+    /// Whether a whole file was written by a machine (minified, bundled, compiled) and is
+    /// not worth reading. Checked on the decoded text before parsing; `false` by default.
+    fn looks_generated(&self, _text: &str) -> bool {
+        false
+    }
+
     /// Whether `node` (of kind `kind`) is noise that must not influence the body hash:
     /// comments by default, plus docstrings in Python. Called for every node of every body.
     fn is_ignorable(&self, node: Node<'_>, kind: &str, _source: &[u8]) -> bool {

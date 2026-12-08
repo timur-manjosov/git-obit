@@ -356,6 +356,7 @@ fn quality_code(quality: ParseQuality) -> u8 {
         ParseQuality::Skipped(SkipReason::Binary) => 3,
         ParseQuality::Skipped(SkipReason::TooLarge) => 4,
         ParseQuality::Skipped(SkipReason::TimedOut) => 5,
+        ParseQuality::Skipped(SkipReason::Generated) => 6,
     }
 }
 
@@ -366,6 +367,7 @@ fn quality_from_code(code: u8) -> Option<ParseQuality> {
         2 => ParseQuality::SyntaxErrors,
         3 => ParseQuality::Skipped(SkipReason::Binary),
         4 => ParseQuality::Skipped(SkipReason::TooLarge),
+        6 => ParseQuality::Skipped(SkipReason::Generated),
         // Timeouts are never stored; one on disk is not ours.
         _ => return None,
     })

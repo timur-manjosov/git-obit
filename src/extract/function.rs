@@ -289,6 +289,9 @@ pub enum SkipReason {
     TooLarge,
     /// Parsing took longer than the deadline.
     TimedOut,
+    /// The extractor recognized machine-written code (minified or bundled JavaScript,
+    /// compiled output): its functions would only be noise.
+    Generated,
 }
 
 /// How far a parse can be trusted.

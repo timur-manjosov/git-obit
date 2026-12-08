@@ -32,6 +32,17 @@ pub enum CliError {
         excluded: usize,
     },
 
+    /// The only files in a supported language are build output (JavaScript or TypeScript
+    /// under a `dist/` directory), which is left out unless asked for.
+    #[error(
+        "the only source files in this history are build output under dist/ ({excluded} \
+         changes), which git-obit leaves out; pass `--path dist` to read them anyway"
+    )]
+    OnlyBuildOutput {
+        /// How many file changes were left out.
+        excluded: usize,
+    },
+
     /// There is nothing to analyse: no file in the history has a supported extension.
     #[error("found no source files in a supported language ({languages}) in this history")]
     NoSupportedFiles {

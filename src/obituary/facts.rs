@@ -576,6 +576,15 @@ fn visibility(language: Language, name: &str, signature: &str, qualified_name: &
                 Visibility::Private
             }
         }
+        Language::JavaScript | Language::TypeScript | Language::Tsx => {
+            if name.starts_with('#') || has_word("private") || has_word("protected") {
+                Visibility::Private
+            } else if has_word("public") {
+                Visibility::Public
+            } else {
+                Visibility::Unknown
+            }
+        }
     }
 }
 
@@ -588,7 +597,11 @@ fn is_test(traits: &NameTraits, path: &str, qualified_name: &str) -> bool {
         || file_name.ends_with("_test.go")
         || file_name.ends_with("_test.py")
         || file_name.ends_with("Test.java")
-        || file_name.ends_with("Tests.java");
+        || file_name.ends_with("Tests.java")
+        || (matches!(
+            Language::from_path(file_name),
+            Some(Language::JavaScript | Language::TypeScript | Language::Tsx)
+        ) && (file_name.contains(".test.") || file_name.contains(".spec.")));
     let in_test_module = qualified_name
         .split("::")
         .any(|segment| matches!(segment, "tests" | "test"));
