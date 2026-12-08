@@ -102,9 +102,8 @@ pub fn census(chronicle: &Chronicle, window: &Window) -> Census {
         .dead()
         .into_iter()
         .filter(|life| {
-            life.death().is_some_and(|(commit, _)| {
-                window.contains(Moment::from_commit_time(chronicle.commit(commit).time))
-            })
+            life.death()
+                .is_some_and(|(commit, _)| window.contains_commit(chronicle, commit))
         })
         .collect();
     let lifetimes: Vec<i64> = dead
@@ -179,10 +178,10 @@ fn monthly(chronicle: &Chronicle, window: &Window) -> Vec<MonthlyVitals> {
     let mut vitals: BTreeMap<String, (u32, u32)> = BTreeMap::new();
     for life in chronicle.lives() {
         for event in &life.events {
-            let moment = Moment::from_commit_time(chronicle.commit(event.commit).time);
-            if !window.contains(moment) {
+            if !window.contains_commit(chronicle, event.commit) {
                 continue;
             }
+            let moment = Moment::from_commit_time(chronicle.commit(event.commit).time);
             let entry = vitals.entry(moment.iso_month()).or_default();
             match &event.kind {
                 EventKind::Birth {

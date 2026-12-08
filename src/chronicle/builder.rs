@@ -1,5 +1,5 @@
 use crate::extract::Language;
-use crate::history::{Horizon, PathFilter, Repository};
+use crate::history::{CommitId, Horizon, PathFilter, Repository};
 use crate::lifecycle::{CommitIdx, Origin, Tracker};
 
 use std::sync::atomic::Ordering;
@@ -11,6 +11,8 @@ use super::{Chronicle, ChronicleError, ReplayStats, WINDOW_COMMITS, window};
 /// What to analyse.
 #[derive(Clone, Debug, Default)]
 pub struct Options {
+    /// Replay the first-parent history of this commit instead of `HEAD`'s.
+    pub tip: Option<CommitId>,
     /// Only look at the newest this-many commits of the first-parent chain.
     ///
     /// Functions already alive at the start of the window are recorded as inherited: their
@@ -69,7 +71,7 @@ pub fn build(
     options: &Options,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<Chronicle, ChronicleError> {
-    let chain = repository.first_parent_chain(options.max_commits)?;
+    let chain = repository.first_parent_chain_from(options.tip, options.max_commits)?;
     let filter = options.file_filter()?;
     let commits = repository.reader().commit_infos(&chain.commits)?;
 

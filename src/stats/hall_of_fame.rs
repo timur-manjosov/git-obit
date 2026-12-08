@@ -309,9 +309,8 @@ fn chameleon(chronicle: &Chronicle) -> Option<Honour> {
 }
 
 fn died_in(chronicle: &Chronicle, life: &Life, window: &Window) -> bool {
-    life.death().is_some_and(|(commit, _)| {
-        window.contains(Moment::from_commit_time(chronicle.commit(commit).time))
-    })
+    life.death()
+        .is_some_and(|(commit, _)| window.contains_commit(chronicle, commit))
 }
 
 fn serial_undertaker(chronicle: &Chronicle, window: &Window, settings: Settings) -> Option<Honour> {
@@ -321,10 +320,10 @@ fn serial_undertaker(chronicle: &Chronicle, window: &Window, settings: Settings)
         if !matches!(event.kind, EventKind::Death(_)) {
             continue;
         }
-        let commit = chronicle.commit(event.commit);
-        if !window.contains(Moment::from_commit_time(commit.time)) {
+        if !window.contains_commit(chronicle, event.commit) {
             continue;
         }
+        let commit = chronicle.commit(event.commit);
         let entry = burials
             .entry(commit.author.identity_key())
             .or_insert_with(|| (commit.author.name.clone(), 0));
@@ -371,9 +370,7 @@ fn great_extinction(chronicle: &Chronicle, window: &Window, settings: Settings) 
     }
     let (commit_index, casualties) = deaths_per_commit
         .into_iter()
-        .filter(|(commit, _)| {
-            window.contains(Moment::from_commit_time(chronicle.commit(*commit).time))
-        })
+        .filter(|(commit, _)| window.contains_commit(chronicle, *commit))
         .filter(|(_, deaths)| *deaths > 1)
         .max_by_key(|&(commit, deaths)| (deaths, std::cmp::Reverse(commit)))?;
     let commit = chronicle.commit(commit_index);

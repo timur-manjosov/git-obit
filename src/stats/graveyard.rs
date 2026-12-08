@@ -54,9 +54,8 @@ pub fn graveyard(chronicle: &Chronicle, window: &Window, limit: usize) -> Gravey
         .dead()
         .into_iter()
         .filter(|life| {
-            life.death().is_some_and(|(commit, _)| {
-                window.contains(Moment::from_commit_time(chronicle.commit(commit).time))
-            })
+            life.death()
+                .is_some_and(|(commit, _)| window.contains_commit(chronicle, commit))
         })
         .collect();
     let skipped = in_window.len().saturating_sub(limit);

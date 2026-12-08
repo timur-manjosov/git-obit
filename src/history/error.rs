@@ -33,6 +33,26 @@ pub enum HistoryError {
         pattern: String,
     },
 
+    /// A revision or range that does not name a commit of this repository.
+    #[error("`{spec}` is not a revision or range of this repository")]
+    InvalidRevision {
+        /// The revision as the user wrote it.
+        spec: String,
+        /// Why the backend could not resolve it.
+        #[source]
+        source: Box<dyn Error + Send + Sync>,
+    },
+
+    /// A revision expression that names something other than one commit or an `A..B`
+    /// range (`A...B`, `A^@`, …).
+    #[error("`{spec}` is not supported: {reason}")]
+    UnsupportedRevision {
+        /// The revision as the user wrote it.
+        spec: String,
+        /// What is supported instead.
+        reason: &'static str,
+    },
+
     /// Any failure reported by the git backend, with what we were doing at the time.
     #[error("git failed while {context}")]
     Git {

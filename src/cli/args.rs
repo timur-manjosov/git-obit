@@ -33,6 +33,12 @@ use crate::render::Format;
     )
 )]
 pub struct Args {
+    /// Which history to report on: a revision (`v2.0`: the history up to v2.0) or a range
+    /// (`v1.0..v2.0`, `main..HEAD`: only deaths in commits of that range count; lives are
+    /// still traced from the beginning). Default: HEAD.
+    #[arg(value_name = "REVISION-RANGE")]
+    pub revisions: Option<String>,
+
     /// Write the obituary of a specific function, by simple or qualified name. Finds
     /// functions by their former names too. A function that is still alive gets a status
     /// report instead.

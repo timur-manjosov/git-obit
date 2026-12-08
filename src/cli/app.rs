@@ -48,7 +48,7 @@ pub fn run(args: &Args, output: &mut Output<'_>) -> Result<(), CliError> {
     if args.clear_cache {
         return clear_parse_cache(output);
     }
-    let window = Window::parse(args.since.as_deref(), args.until.as_deref())?;
+    let mut window = Window::parse(args.since.as_deref(), args.until.as_deref())?;
     // Without `-C`, behave like any git subcommand: `GIT_DIR` first, then discovery from
     // the current directory. With `-C`, the user named the repository; that wins.
     let start = args.repo.clone().unwrap_or_else(|| PathBuf::from("."));
@@ -62,7 +62,13 @@ pub fn run(args: &Args, output: &mut Output<'_>) -> Result<(), CliError> {
         .iter()
         .map(|pattern| resolve_pathspec(pattern, &prefix, repository.workdir()))
         .collect::<Result<Vec<_>, _>>()?;
+    let revisions = args
+        .revisions
+        .as_deref()
+        .map(|spec| repository.resolve_revisions(spec))
+        .transpose()?;
     let options = Options {
+        tip: revisions.map(|revisions| revisions.tip),
         max_commits: args.max_commits,
         paths,
         languages: args.languages(),
@@ -73,6 +79,13 @@ pub fn run(args: &Args, output: &mut Output<'_>) -> Result<(), CliError> {
         writeln!(output.diagnostics, "warning: {warning}")?;
     }
     ensure_something_was_analysed(&chronicle, args)?;
+    if let (Some(spec), Some(excluded)) = (
+        args.revisions.as_deref(),
+        revisions.and_then(|revisions| revisions.excluded),
+    ) {
+        let ids: Vec<_> = chronicle.commits().iter().map(|commit| commit.id).collect();
+        window = window.with_range(spec, repository.range_membership(&ids, excluded)?);
+    }
     announce_incomplete_history(&chronicle, output)?;
 
     let settings = Settings {

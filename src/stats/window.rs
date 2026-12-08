@@ -1,8 +1,13 @@
+use std::sync::Arc;
+
 use jiff::civil::Date;
 
+use crate::chronicle::Chronicle;
+use crate::lifecycle::CommitIdx;
 use crate::obituary::Moment;
 
-/// An inclusive range of calendar days, in the authors' own local dates.
+/// Which commits' events a report counts: an inclusive range of calendar days, in the
+/// authors' own local dates, and optionally a revision range (`v1.0..v2.0`).
 ///
 /// ```
 /// use git_obit::stats::Window;
@@ -12,10 +17,20 @@ use crate::obituary::Moment;
 /// assert!(!window.contains_date("2022-01-01".parse()?));
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Window {
     since: Option<Date>,
     until: Option<Date>,
+    range: Option<Range>,
+}
+
+/// A revision range as membership of the analysed commits.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Range {
+    /// The range as the user wrote it.
+    spec: String,
+    /// Indexed by [`CommitIdx`]: whether the commit belongs to the range.
+    commits: Arc<[bool]>,
 }
 
 /// A `--since` / `--until` pair that does not describe a window.
@@ -66,6 +81,7 @@ impl Window {
         let window = Self {
             since: since.map(parse).transpose()?,
             until: until.map(parse).transpose()?,
+            range: None,
         };
         if let (Some(since), Some(until)) = (window.since, window.until)
             && since > until
@@ -75,17 +91,48 @@ impl Window {
         Ok(window)
     }
 
+    /// Narrows the window to a revision range: `spec` as the user wrote it, `commits`
+    /// indexed by [`CommitIdx`] (see
+    /// [`Repository::range_membership`](crate::history::Repository::range_membership)).
+    /// Commits past the end of `commits` are outside the range.
+    #[must_use]
+    pub fn with_range(mut self, spec: &str, commits: Vec<bool>) -> Self {
+        self.range = Some(Range {
+            spec: spec.to_owned(),
+            commits: commits.into(),
+        });
+        self
+    }
+
     /// The window in words, for messages: `between 2021-01-01 and 2021-12-31`,
-    /// `since 2021-01-01`, `until 2021-12-31`; `None` if unbounded.
+    /// `since 2021-01-01`, `until 2021-12-31`, `in v1.0..v2.0`; `None` if unbounded.
     #[must_use]
     pub fn describe(&self) -> Option<String> {
-        match (self.since, self.until) {
+        let days = match (self.since, self.until) {
             (Some(since), Some(until)) if since == until => Some(format!("on {since}")),
             (Some(since), Some(until)) => Some(format!("between {since} and {until}")),
             (Some(since), None) => Some(format!("since {since}")),
             (None, Some(until)) => Some(format!("until {until}")),
             (None, None) => None,
+        };
+        let range = self
+            .range
+            .as_ref()
+            .map(|range| format!("in {}", range.spec));
+        match (range, days) {
+            (Some(range), Some(days)) => Some(format!("{range} {days}")),
+            (range, days) => range.or(days),
         }
+    }
+
+    /// Whether the events of an analysed commit count: its date is inside the window and,
+    /// with a revision range, the commit belongs to it.
+    #[must_use]
+    pub fn contains_commit(&self, chronicle: &Chronicle, commit: CommitIdx) -> bool {
+        self.range
+            .as_ref()
+            .is_none_or(|range| range.commits.get(commit.index()).copied().unwrap_or(false))
+            && self.contains(Moment::from_commit_time(chronicle.commit(commit).time))
     }
 
     /// Whether a calendar day lies inside the window.
@@ -103,7 +150,7 @@ impl Window {
     /// Whether the window restricts anything at all.
     #[must_use]
     pub fn is_bounded(&self) -> bool {
-        self.since.is_some() || self.until.is_some()
+        self.since.is_some() || self.until.is_some() || self.range.is_some()
     }
 }
 

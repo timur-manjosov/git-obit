@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+use std::error::Error;
 use std::path::Path;
 
 use gix::bstr::ByteSlice;
@@ -155,9 +157,27 @@ impl Repository {
     ///
     /// [`HistoryError::EmptyRepository`] if `HEAD` has no commit yet.
     pub fn first_parent_chain(&self, limit: Option<usize>) -> Result<Chain, HistoryError> {
+        self.first_parent_chain_from(None, limit)
+    }
+
+    /// [`first_parent_chain`](Self::first_parent_chain), starting at `tip` instead of
+    /// `HEAD` when one is given.
+    ///
+    /// # Errors
+    ///
+    /// As for [`first_parent_chain`](Self::first_parent_chain).
+    pub fn first_parent_chain_from(
+        &self,
+        tip: Option<CommitId>,
+        limit: Option<usize>,
+    ) -> Result<Chain, HistoryError> {
         let repo = self.inner.to_thread_local();
-        let head = repo.head().git_context("reading HEAD")?;
-        let tip = head.id().ok_or(HistoryError::EmptyRepository)?.detach();
+        let tip = if let Some(tip) = tip {
+            tip.object_id()
+        } else {
+            let head = repo.head().git_context("reading HEAD")?;
+            head.id().ok_or(HistoryError::EmptyRepository)?.detach()
+        };
         if limit == Some(0) {
             return Ok(Chain {
                 commits: Vec::new(),
@@ -202,6 +222,107 @@ impl Repository {
         })
     }
 
+    /// Resolves what the user asked for on the command line: one revision (`v2.0`, `HEAD~10`,
+    /// a commit id) or a range `A..B` (`A..` means `A..HEAD`, `..B` means `HEAD..B`).
+    ///
+    /// # Errors
+    ///
+    /// [`HistoryError::InvalidRevision`] if a name does not resolve to a commit,
+    /// [`HistoryError::UnsupportedRevision`] for `A...B` and other forms that do not describe
+    /// a history with one tip.
+    pub fn resolve_revisions(&self, spec: &str) -> Result<Revisions, HistoryError> {
+        use gix::revision::plumbing::Spec;
+
+        let repo = self.inner.to_thread_local();
+        let invalid = |source: Box<dyn Error + Send + Sync>| HistoryError::InvalidRevision {
+            spec: spec.to_owned(),
+            source,
+        };
+        let unsupported = |reason| HistoryError::UnsupportedRevision {
+            spec: spec.to_owned(),
+            reason,
+        };
+        let parsed = repo
+            .rev_parse(spec)
+            .map_err(|error| invalid(Box::new(error)))?
+            .detach();
+        let commit = |id: gix::ObjectId| -> Result<CommitId, HistoryError> {
+            let object = repo
+                .find_object(id)
+                .map_err(|error| invalid(Box::new(error)))?;
+            let commit = object
+                .peel_to_commit()
+                .map_err(|error| invalid(Box::new(error)))?;
+            Ok(CommitId::from_object_id(commit.id))
+        };
+        match parsed {
+            Spec::Include(tip) => Ok(Revisions {
+                tip: commit(tip)?,
+                excluded: None,
+            }),
+            Spec::Range { from, to } => Ok(Revisions {
+                tip: commit(to)?,
+                excluded: Some(commit(from)?),
+            }),
+            Spec::Merge { .. } => Err(unsupported(
+                "symmetric differences (A...B) have two tips; use A..B or B..A",
+            )),
+            _ => Err(unsupported("use one revision or a range A..B")),
+        }
+    }
+
+    /// For every commit of `chain` (oldest first, as [`Chain::commits`]), whether its
+    /// changes belong to the range `excluded..tip`, where `tip` is the chain's newest commit.
+    ///
+    /// A commit belongs to the range if it is not reachable from `excluded`, as in
+    /// `git log excluded..tip`, with one exception: a merge whose merged-in parents are all
+    /// reachable from `excluded` (typically `main` merged into a feature branch, then asked
+    /// about with `main..feature`) only brings in work that is outside the range, so it does
+    /// not belong to it either. `excluded` does not have to be on the chain, nor an ancestor
+    /// of `tip`.
+    ///
+    /// # Errors
+    ///
+    /// [`HistoryError::Git`] if the history cannot be walked.
+    pub fn range_membership(
+        &self,
+        chain: &[CommitId],
+        excluded: CommitId,
+    ) -> Result<Vec<bool>, HistoryError> {
+        let Some(&tip) = chain.last() else {
+            return Ok(Vec::new());
+        };
+        let repo = self.inner.to_thread_local();
+        let walk = repo
+            .rev_walk([tip.object_id()])
+            .with_hidden([excluded.object_id()])
+            .all()
+            .git_context("walking the range")?;
+        let mut in_range = HashSet::new();
+        for info in walk {
+            let info = info.git_context("walking the range")?;
+            in_range.insert(info.id);
+        }
+        chain
+            .iter()
+            .map(|commit| {
+                let id = commit.object_id();
+                if !in_range.contains(&id) {
+                    return Ok(false);
+                }
+                let commit = repo
+                    .find_commit(id)
+                    .git_context("reading a commit of the range")?;
+                let merged_in: Vec<_> = commit.parent_ids().skip(1).collect();
+                let only_brings_in_excluded_work = !merged_in.is_empty()
+                    && merged_in
+                        .iter()
+                        .all(|parent| !in_range.contains(&parent.detach()));
+                Ok(!only_brings_in_excluded_work)
+            })
+            .collect()
+    }
+
     /// A per-thread handle for reading commits, diffs and blobs.
     #[must_use]
     pub fn reader(&self) -> Reader {
@@ -209,6 +330,15 @@ impl Repository {
             repo: self.inner.to_thread_local(),
         }
     }
+}
+
+/// The commits a report is about, as resolved by [`Repository::resolve_revisions`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Revisions {
+    /// The newest commit: history is replayed up to here.
+    pub tip: CommitId,
+    /// With a range `A..B`, `A`: deaths in commits reachable from it are not reported.
+    pub excluded: Option<CommitId>,
 }
 
 /// A single-threaded handle on a [`Repository`]. Create one per worker thread.
