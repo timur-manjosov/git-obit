@@ -280,9 +280,9 @@ fn nomad(chronicle: &Chronicle) -> Option<Honour> {
         moves.clone(),
         &moves,
         &[
-            "{name} has changed addresses {stat} and still has boxes unpacked.",
+            "After {stat}, {name} still has boxes unpacked.",
             "{stat}: {name} has never met a file it could not outgrow.",
-            "A restless soul, {name} has relocated {stat} and shows no sign of settling.",
+            "A restless soul with {stat} behind it, {name} shows no sign of settling.",
         ],
     ))
 }
@@ -301,7 +301,7 @@ fn chameleon(chronicle: &Chronicle) -> Option<Honour> {
         renames.clone(),
         &renames,
         &[
-            "{name} has been renamed {stat} and answers to whatever you call it.",
+            "After {stat}, {name} answers to whatever you call it.",
             "{stat}: {name} is a function of many names and, the maintainers suspect, no fixed identity.",
             "{name} went through {stat} and still could not decide what it wanted to be called.",
         ],
