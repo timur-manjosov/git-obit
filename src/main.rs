@@ -30,10 +30,8 @@ fn try_main() -> anyhow::Result<()> {
 
     let stdout = io::stdout();
     let mut out = anstream::AutoStream::new(stdout.lock(), choice);
-    // Unlocked on purpose: `Stderr` takes its lock per write. Holding `stderr().lock()` for
-    // the whole run would deadlock any other thread that writes to stderr (an `eprintln!`
-    // in a rayon worker, a progress bar), because the lock is not shared across threads.
-    let mut diagnostics = anstream::AutoStream::auto(io::stderr());
+    // Not locked for the whole run: see `diagnostics`.
+    let mut diagnostics = cli::terminal::diagnostics();
     let mut output = Output {
         out: &mut out,
         diagnostics: &mut diagnostics,
