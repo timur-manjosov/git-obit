@@ -17,6 +17,12 @@ pub struct ReplayStats {
     pub with_syntax_errors: usize,
     /// Blobs that were skipped (binary, too large, timed out).
     pub skipped: usize,
+    /// Changed files in a supported language that the language and path filters left out
+    /// (counted per commit, deletions included).
+    pub excluded_file_versions: usize,
+    /// Changed files in a supported language that were analysed (counted per commit,
+    /// deletions included). Zero means there was nothing to analyse.
+    pub analysed_file_changes: usize,
 }
 
 /// The complete, replayed record: every commit on the first-parent chain and the whole
@@ -89,6 +95,20 @@ impl Chronicle {
     #[must_use]
     pub fn commits(&self) -> &[CommitInfo] {
         &self.commits
+    }
+
+    /// The display names of everyone who authored a commit, sorted and without
+    /// duplicates (used to take them out of text for `--anonymous`).
+    #[must_use]
+    pub fn author_names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self
+            .commits
+            .iter()
+            .map(|commit| commit.author.name.as_str())
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
     }
 
     /// One commit.

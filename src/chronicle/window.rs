@@ -12,7 +12,7 @@ use rayon::prelude::*;
 
 use crate::extract::{Language, MAX_PARSE_BYTES, ParseQuality, ParsedFile, SkipReason, extract};
 use crate::history::{
-    ChangeKind, CommitId, DiffBase, FileChange, Horizon, PathFilter, Reader, Repository,
+    ChangeKind, ChangeSet, CommitId, DiffBase, FileChange, Horizon, PathFilter, Reader, Repository,
 };
 use crate::lifecycle::{FileState, FileUpdate};
 
@@ -32,7 +32,15 @@ pub(super) fn prepare(
     cache: &mut ParseCache,
     stats: &mut ReplayStats,
 ) -> Result<Vec<Vec<FileUpdate>>, ChronicleError> {
-    let changes = diff_commits(repository, commits, first_index, horizon, filter)?;
+    let change_sets = diff_commits(repository, commits, first_index, horizon, filter)?;
+    let changes: Vec<Vec<FileChange>> = change_sets
+        .into_iter()
+        .map(|set| {
+            stats.excluded_file_versions += set.excluded;
+            stats.analysed_file_changes += set.files.len();
+            set.files
+        })
+        .collect();
     let parses = parse_blobs(repository, &changes, cache, stats)?;
     changes
         .into_iter()
@@ -46,7 +54,7 @@ fn diff_commits(
     first_index: usize,
     horizon: Horizon,
     filter: &PathFilter,
-) -> Result<Vec<Vec<FileChange>>, ChronicleError> {
+) -> Result<Vec<ChangeSet>, ChronicleError> {
     commits
         .par_iter()
         .enumerate()
@@ -59,7 +67,7 @@ fn diff_commits(
                 } else {
                     DiffBase::FirstParent
                 };
-                reader.changes(commit, base, filter)
+                reader.change_set(commit, base, filter)
             },
         )
         .collect::<Result<_, _>>()

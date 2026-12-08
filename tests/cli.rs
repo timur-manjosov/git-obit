@@ -218,9 +218,13 @@ fn path_lang_and_max_commits_restrict_the_analysis() {
         "only parse_config lives in src/config.rs"
     );
 
-    let python_only = stdout_of(obit(repo.path()).args(["--lang", "python", "--format", "json"]));
-    let json: serde_json::Value = serde_json::from_str(&python_only).unwrap();
-    assert_eq!(json["total_deaths"], 0);
+    // A story without Python: the language filter leaves nothing to analyse, which is an
+    // error rather than an empty report (0.1.0 printed "Nobody has died").
+    obit(repo.path())
+        .args(["--lang", "python", "--format", "json"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--lang python matched no file"));
 
     let recent = obit(repo.path())
         .args(["--max-commits", "3"])

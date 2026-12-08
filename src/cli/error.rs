@@ -2,7 +2,7 @@ use std::io;
 
 use crate::chronicle::ChronicleError;
 use crate::history::HistoryError;
-use crate::stats::InvalidDate;
+use crate::stats::InvalidWindow;
 
 /// Everything that can make a `git obit` run fail.
 #[derive(Debug, thiserror::Error)]
@@ -15,9 +15,42 @@ pub enum CliError {
     #[error(transparent)]
     Chronicle(#[from] ChronicleError),
 
-    /// `--since` or `--until` was not a date.
+    /// `--since` or `--until` was not a date, or they were swapped.
     #[error(transparent)]
-    Date(#[from] InvalidDate),
+    Date(#[from] InvalidWindow),
+
+    /// The history has files of a supported language, but `--path` / `--lang` left out
+    /// every one of them.
+    #[error(
+        "{filters} matched no file in this history (left out {excluded} changes to files in a \
+         supported language); paths are relative to the current directory, like git's"
+    )]
+    NothingMatched {
+        /// The filters as typed, e.g. `--path nope`.
+        filters: String,
+        /// How many file changes the filters rejected.
+        excluded: usize,
+    },
+
+    /// There is nothing to analyse: no file in the history has a supported extension.
+    #[error("found no source files in a supported language ({languages}) in this history")]
+    NoSupportedFiles {
+        /// The supported languages, for the message.
+        languages: String,
+    },
+
+    /// `--name` matched, but none of the matches died within `--since`/`--until`.
+    #[error(
+        "{matches} function(s) called `{query}` lived in this repository, but none of them died {scope}"
+    )]
+    NoDeathInScope {
+        /// What the user asked for.
+        query: String,
+        /// How many functions answer to the name.
+        matches: usize,
+        /// The window in words.
+        scope: String,
+    },
 
     /// The report could not be written (a closed pipe, a full disk).
     #[error("could not write the report")]
@@ -55,6 +88,15 @@ mod tests {
             error.to_string(),
             "no function called `parse_cfg` has ever lived in this repository (did you mean `parse_config` or `parse_yaml`?)"
         );
+    }
+
+    #[test]
+    fn filters_that_match_nothing_are_explained() {
+        let error = CliError::NothingMatched {
+            filters: "--path nope".to_owned(),
+            excluded: 12,
+        };
+        assert!(error.to_string().starts_with("--path nope matched no file"));
     }
 
     #[test]

@@ -35,7 +35,7 @@ pub enum Format {
 }
 
 /// A list of obituaries and what the reader needs to know about where they come from.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ObituaryReport<'a> {
     /// The repository's name.
     pub repository: &'a str,
@@ -49,6 +49,8 @@ pub struct ObituaryReport<'a> {
     pub obituaries: &'a [Obituary],
     /// The `--name` the user asked for, if any.
     pub query: Option<&'a str>,
+    /// Which deaths count, in words (`between 2021-01-01 and 2021-12-31`), if not all.
+    pub scope: Option<String>,
 }
 
 /// One output format, for every kind of report.

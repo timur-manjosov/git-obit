@@ -1,11 +1,13 @@
 //! The program: what each mode does, from opened repository to written report.
 
 use std::io::Write;
+use std::path::PathBuf;
 
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
 
 use crate::chronicle::{self, Chronicle, ChronicleError, Options, Progress};
-use crate::history::{HistoryError, Horizon, Repository};
+use crate::extract::Language;
+use crate::history::{HistoryError, Horizon, Repository, resolve_pathspec};
 use crate::lifecycle::Life;
 use crate::obituary::{self, Obituary, Settings};
 use crate::render::{self, ObituaryReport, Renderer, Styles};
@@ -42,13 +44,26 @@ pub struct Output<'a> {
 /// report cannot be written.
 pub fn run(args: &Args, output: &mut Output<'_>) -> Result<(), CliError> {
     let window = Window::parse(args.since.as_deref(), args.until.as_deref())?;
-    let repository = Repository::open(&args.repo)?;
+    // Without `-C`, behave like any git subcommand: `GIT_DIR` first, then discovery from
+    // the current directory. With `-C`, the user named the repository; that wins.
+    let start = args.repo.clone().unwrap_or_else(|| PathBuf::from("."));
+    let repository = match &args.repo {
+        Some(path) => Repository::open(path)?,
+        None => Repository::open_from_environment(&start)?,
+    };
+    let prefix = repository.prefix_of(&start).unwrap_or_default();
+    let paths = args
+        .path
+        .iter()
+        .map(|pattern| resolve_pathspec(pattern, &prefix, repository.workdir()))
+        .collect::<Result<Vec<_>, _>>()?;
     let options = Options {
         max_commits: args.max_commits,
-        paths: args.path.clone(),
+        paths,
         languages: args.languages(),
     };
     let chronicle = replay(&repository, &options, output.show_progress)?;
+    ensure_something_was_analysed(&chronicle, args)?;
     announce_incomplete_history(&chronicle, output)?;
 
     let settings = Settings {
@@ -97,6 +112,30 @@ fn replay(
             Err(error.into())
         }
     }
+}
+
+/// An empty result must not read as "nobody died" when the truth is "there was nothing to
+/// look at" or "your filter matched nothing".
+fn ensure_something_was_analysed(chronicle: &Chronicle, args: &Args) -> Result<(), CliError> {
+    let stats = chronicle.stats();
+    if chronicle.commits().is_empty() || stats.analysed_file_changes > 0 {
+        return Ok(());
+    }
+    if stats.excluded_file_versions > 0 {
+        let mut filters: Vec<String> = args.path.iter().map(|p| format!("--path {p}")).collect();
+        if !args.lang.is_empty() {
+            let languages: Vec<&str> = args.languages().iter().map(|l| l.slug()).collect();
+            filters.push(format!("--lang {}", languages.join(",")));
+        }
+        return Err(CliError::NothingMatched {
+            filters: filters.join(" "),
+            excluded: stats.excluded_file_versions,
+        });
+    }
+    let languages: Vec<&str> = Language::ALL.iter().map(|l| l.name()).collect();
+    Err(CliError::NoSupportedFiles {
+        languages: languages.join(", "),
+    })
 }
 
 fn announce_incomplete_history(
@@ -153,6 +192,7 @@ impl Report<'_> {
             total_deaths: total,
             obituaries: &obituaries,
             query,
+            scope: self.window.describe(),
         };
         Ok(self.renderer.obituaries(&report, out)?)
     }
@@ -168,12 +208,25 @@ impl Report<'_> {
     }
 
     fn named(&self, query: &str, out: &mut dyn Write) -> Result<(), CliError> {
-        let matches = search::find(self.chronicle, query);
+        let mut matches = search::find(self.chronicle, query);
         if matches.is_empty() {
             return Err(CliError::NoSuchFunction {
                 query: query.to_owned(),
                 suggestions: search::suggestions(self.chronicle, query),
             });
+        }
+        // A window selects deaths, so with one only the functions that died in it remain;
+        // the living have no death to fall inside it.
+        if let Some(scope) = self.window.describe() {
+            let found = matches.len();
+            matches.retain(|life| stats::died_within(self.chronicle, life, &self.window));
+            if matches.is_empty() {
+                return Err(CliError::NoDeathInScope {
+                    query: query.to_owned(),
+                    matches: found,
+                    scope,
+                });
+            }
         }
         let shown: Vec<&Life> = matches
             .iter()

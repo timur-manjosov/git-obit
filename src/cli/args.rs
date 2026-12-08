@@ -32,7 +32,7 @@ pub struct Args {
     /// Write the obituary of a specific function, by simple or qualified name. Finds
     /// functions by their former names too. A function that is still alive gets a status
     /// report instead.
-    #[arg(long, value_name = "NAME")]
+    #[arg(long, value_name = "NAME", value_parser = function_name)]
     pub name: Option<String>,
 
     /// Draw the cemetery: headstones with names and dates, the oldest graves at the back.
@@ -77,17 +77,35 @@ pub struct Args {
     #[arg(long)]
     pub anonymous: bool,
 
-    /// How many obituaries or graves to show (default: 10 obituaries, 24 graves).
-    #[arg(short = 'n', long, value_name = "N", value_parser = positive_number)]
+    /// How many obituaries or graves to show (default: 10 obituaries, 24 graves). Not for
+    /// --census or --hall-of-fame, which have no list to cut.
+    #[arg(
+        short = 'n',
+        long,
+        value_name = "N",
+        value_parser = positive_number,
+        conflicts_with_all = ["census", "hall_of_fame"]
+    )]
     pub limit: Option<usize>,
 
     /// When to use colour.
     #[arg(long, value_enum, default_value_t = ColorArg::Auto, value_name = "WHEN")]
     pub color: ColorArg,
 
-    /// The repository to read (any path inside it).
-    #[arg(short = 'C', long = "repo", value_name = "PATH", default_value = ".")]
-    pub repo: PathBuf,
+    /// The repository to read (any path inside it). Default: the repository git points at
+    /// (`GIT_DIR`, as set by `git --git-dir=…`), or the one containing the current
+    /// directory. Relative `--path` patterns are relative to this directory.
+    #[arg(short = 'C', long = "repo", value_name = "PATH")]
+    pub repo: Option<PathBuf>,
+}
+
+/// A `--name`: anything but nothing. `()` alone, or blanks, would match every function.
+fn function_name(text: &str) -> Result<String, String> {
+    if text.trim().trim_end_matches("()").trim().is_empty() {
+        Err("the name is empty; give a function name such as `parse_config`".to_owned())
+    } else {
+        Ok(text.to_owned())
+    }
 }
 
 /// A whole number of at least one, for `--limit` and `--max-commits`.
@@ -253,6 +271,16 @@ mod tests {
         assert_eq!(args.format, FormatArg::Json);
         assert!(args.anonymous);
         assert_eq!(args.limit, Some(3));
+    }
+
+    #[test]
+    fn empty_names_and_pointless_limits_are_rejected() {
+        assert!(parse(&["--name", ""]).is_err());
+        assert!(parse(&["--name", " () "]).is_err());
+        assert!(parse(&["--name", "f()"]).is_ok());
+        assert!(parse(&["--census", "-n", "1"]).is_err());
+        assert!(parse(&["--hall-of-fame", "--limit", "1"]).is_err());
+        assert!(parse(&["--graveyard", "-n", "1"]).is_ok());
     }
 
     #[test]

@@ -496,10 +496,16 @@ fn obituary_footer(report: &ObituaryReport<'_>) -> String {
         }
     };
     if report.total_deaths == 0 && report.query.is_none() {
-        return format!(
-            "Nobody has died in {} yet. The undertaker is bored.{history}",
-            report.repository
-        );
+        return match &report.scope {
+            Some(scope) => format!(
+                "Nobody died in {} {scope}. The undertaker took the time off.{history}",
+                report.repository
+            ),
+            None => format!(
+                "Nobody has died in {} yet. The undertaker is bored.{history}",
+                report.repository
+            ),
+        };
     }
     match report.query {
         Some(query) => format!(

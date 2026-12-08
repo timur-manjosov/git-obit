@@ -13,8 +13,10 @@ pub struct Options {
     /// Functions already alive at the start of the window are recorded as inherited: their
     /// birth is unknown.
     pub max_commits: Option<usize>,
-    /// Only look at files matching one of these patterns (plain path prefixes or globs).
-    /// Empty means every file.
+    /// Only look at files matching one of these patterns (plain path prefixes or globs),
+    /// relative to the top of the repository (see
+    /// [`resolve_pathspec`](crate::history::resolve_pathspec) for patterns typed relative to
+    /// a directory). Empty means every file.
     pub paths: Vec<String>,
     /// Only look at these languages. Empty means all supported languages.
     pub languages: Vec<Language>,
@@ -28,7 +30,13 @@ impl Options {
             &self.languages
         };
         let extensions = languages.iter().flat_map(|language| language.extensions());
-        Ok(PathFilter::new(extensions.copied(), &self.paths)?)
+        let known = Language::ALL
+            .iter()
+            .flat_map(|language| language.extensions());
+        Ok(
+            PathFilter::new(extensions.copied(), &self.paths)?
+                .with_known_extensions(known.copied()),
+        )
     }
 }
 

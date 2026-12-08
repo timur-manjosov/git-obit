@@ -6,8 +6,18 @@ use gix::diff::tree::recorder::Change as TreeChange;
 use super::error::GitResultExt;
 use super::{
     Author, BlobId, ChangeKind, CommitId, CommitInfo, CommitTime, DiffBase, FileChange,
-    HistoryError, PathFilter, commit::message_from_bytes,
+    HistoryError, PathFilter, Verdict, commit::message_from_bytes,
 };
+
+/// The files one commit changed, as far as a [`PathFilter`] cares.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChangeSet {
+    /// Accepted changes, sorted by path.
+    pub files: Vec<FileChange>,
+    /// How many changed files of a supported kind the filter left out (by language or
+    /// path). Deleted files count too.
+    pub excluded: usize,
+}
 
 /// What lies beyond the oldest commit of a [`Chain`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,8 +73,57 @@ impl Repository {
         }
         let inner =
             gix::ThreadSafeRepository::discover(&start).git_context("opening the repository")?;
+        Ok(Self::from_inner(inner))
+    }
+
+    /// Opens the repository the way git itself would for a subcommand: `GIT_DIR` (and with
+    /// it `GIT_WORK_TREE`) if set, which is how `git --git-dir=… obit` and hooks pass the
+    /// repository on; otherwise discovery upwards from `start`, honouring
+    /// `GIT_CEILING_DIRECTORIES` and `GIT_DISCOVERY_ACROSS_FILESYSTEM`.
+    ///
+    /// # Errors
+    ///
+    /// Like [`open`](Self::open); if `GIT_DIR` names something that is not a repository,
+    /// [`HistoryError::NotARepository`] carries that path.
+    pub fn open_from_environment(start: impl AsRef<Path>) -> Result<Self, HistoryError> {
+        let Some(git_dir) = std::env::var_os("GIT_DIR") else {
+            return Self::open(start);
+        };
+        let start = start.as_ref();
+        let start = std::fs::canonicalize(start).unwrap_or_else(|_| start.to_path_buf());
+        match gix::ThreadSafeRepository::discover_with_environment_overrides(&start) {
+            Ok(inner) => Ok(Self::from_inner(inner)),
+            Err(_) => Err(HistoryError::NotARepository {
+                path: git_dir.into(),
+            }),
+        }
+    }
+
+    fn from_inner(inner: gix::ThreadSafeRepository) -> Self {
         let name = display_name(&inner);
-        Ok(Self { inner, name })
+        Self { inner, name }
+    }
+
+    /// The working tree's root directory, if the repository has one (bare repositories do
+    /// not).
+    #[must_use]
+    pub fn workdir(&self) -> Option<&Path> {
+        self.inner.work_dir()
+    }
+
+    /// Where `directory` lies inside the working tree, as a repository-relative path with
+    /// `/` separators (`""` for the root), or `None` if it lies outside the working tree
+    /// or there is none. This is git's "prefix": what relative pathspecs are relative to.
+    #[must_use]
+    pub fn prefix_of(&self, directory: &Path) -> Option<String> {
+        let workdir = std::fs::canonicalize(self.workdir()?).ok()?;
+        let directory = std::fs::canonicalize(directory).ok()?;
+        let relative = directory.strip_prefix(&workdir).ok()?;
+        let parts: Vec<String> = relative
+            .components()
+            .map(|part| part.as_os_str().to_string_lossy().into_owned())
+            .collect();
+        Some(parts.join("/"))
     }
 
     /// A short human-readable name: the working directory's name, or the git directory's
@@ -213,6 +272,20 @@ impl Reader {
         base: DiffBase,
         filter: &PathFilter,
     ) -> Result<Vec<FileChange>, HistoryError> {
+        Ok(self.change_set(commit, base, filter)?.files)
+    }
+
+    /// Like [`changes`](Self::changes), and also counts what the filter left out.
+    ///
+    /// # Errors
+    ///
+    /// [`HistoryError::Git`] if a commit or tree cannot be read.
+    pub fn change_set(
+        &self,
+        commit: CommitId,
+        base: DiffBase,
+        filter: &PathFilter,
+    ) -> Result<ChangeSet, HistoryError> {
         let commit = self
             .repo
             .find_commit(commit.object_id())
@@ -240,13 +313,16 @@ impl Reader {
         )
         .git_context("diffing two trees")?;
 
-        let mut changes: Vec<FileChange> = recorder
-            .records
-            .into_iter()
-            .filter_map(|change| to_file_change(change, filter))
-            .collect();
-        changes.sort_by(|a, b| a.path.cmp(&b.path));
-        Ok(changes)
+        let mut set = ChangeSet::default();
+        for record in recorder.records {
+            match to_file_change(record, filter) {
+                Some((Verdict::Accepted, change)) => set.files.push(change),
+                Some((Verdict::Excluded, _)) => set.excluded += 1,
+                Some((Verdict::Unsupported, _)) | None => {}
+            }
+        }
+        set.files.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(set)
     }
 
     /// The size in bytes of a blob, without reading its content.
@@ -276,8 +352,9 @@ impl Reader {
     }
 }
 
-/// Turns one raw tree-diff record into a file change, or drops it.
-fn to_file_change(change: TreeChange, filter: &PathFilter) -> Option<FileChange> {
+/// Turns one raw tree-diff record into a file change and the filter's verdict on it, or
+/// drops it (directories, symlinks, submodules, unknown extensions).
+fn to_file_change(change: TreeChange, filter: &PathFilter) -> Option<(Verdict, FileChange)> {
     let (path, kind) = match change {
         TreeChange::Addition {
             entry_mode,
@@ -324,11 +401,11 @@ fn to_file_change(change: TreeChange, filter: &PathFilter) -> Option<FileChange>
         _ => return None,
     };
 
-    if !filter.accepts_extension(path.as_bytes()) {
+    if !filter.knows_extension(path.as_bytes()) {
         return None;
     }
     let path = path.to_str_lossy().into_owned();
-    filter.accepts(&path).then_some(FileChange { path, kind })
+    Some((filter.verdict(&path), FileChange { path, kind }))
 }
 
 /// Whether discovery failed because there simply is no repository (as opposed to, say,
@@ -346,7 +423,14 @@ fn is_missing_repository(error: &gix::Error) -> bool {
 }
 
 fn display_name(repo: &gix::ThreadSafeRepository) -> String {
-    let directory = repo.work_dir().unwrap_or_else(|| repo.git_dir());
+    // Named after the project, not after where it happens to be checked out: `GIT_DIR=…/x/.git`
+    // from another directory is still "x".
+    let git_dir = repo.git_dir();
+    let directory = if git_dir.file_name().is_some_and(|name| name == ".git") {
+        git_dir.parent().unwrap_or(git_dir)
+    } else {
+        repo.work_dir().unwrap_or(git_dir)
+    };
     let Some(file_name) = directory.file_name() else {
         return "this repository".to_owned();
     };

@@ -25,6 +25,14 @@ pub enum HistoryError {
         source: globset::Error,
     },
 
+    /// A `--path` pattern points outside the repository (`../x` at the top, or an
+    /// absolute path elsewhere).
+    #[error("`{pattern}` is outside the repository")]
+    PathOutsideRepository {
+        /// The pattern as the user wrote it.
+        pattern: String,
+    },
+
     /// Any failure reported by the git backend, with what we were doing at the time.
     #[error("git failed while {context}")]
     Git {
