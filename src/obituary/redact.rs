@@ -10,7 +10,11 @@
 //! * the `of <url>` part of `Merge branch '…' of <url>`, and the namespace of branch names
 //!   quoted in merge subjects (`'bob/fix'` → `'fix'`);
 //! * `@mentions` and e-mail addresses anywhere;
-//! * the display names of the repository's own authors, as whole words.
+//! * the display names of the repository's own authors, as whole words: case-insensitively
+//!   for names of several words ("alice example"), exactly as written for one-word names
+//!   ("Alex", "dependabot[bot]"), which keeps "further" intact for an author called
+//!   "Further" but not "Further work…" at the start of a subject. Over-redaction is the
+//!   price, and the safe direction.
 //!
 //! What it cannot see: a first name or nickname that is not an author's display name ("as
 //! Al suggested"), names in languages without word boundaries, names hidden in issue
@@ -52,7 +56,10 @@ static MENTION: LazyLock<Option<Regex>> = LazyLock::new(|| {
 /// Removes people from headlines; built once per report from the authors of a history.
 #[derive(Debug)]
 pub struct Redactor {
-    names: Option<Regex>,
+    /// Display names with a space in them, matched ignoring case.
+    full_names: Option<Regex>,
+    /// One-word names (logins, first names), matched as written.
+    single_names: Option<Regex>,
 }
 
 impl Redactor {
@@ -67,17 +74,13 @@ impl Redactor {
         // Longest first, so "Alice Example" wins over "Alice".
         names.sort_by(|a, b| b.len().cmp(&a.len()).then(a.cmp(b)));
         names.dedup();
-        let names = (!names.is_empty())
-            .then(|| {
-                let alternation: Vec<String> = names.iter().map(|n| regex::escape(n)).collect();
-                RegexBuilder::new(&format!("(?:{})", alternation.join("|")))
-                    .case_insensitive(true)
-                    .size_limit(64 << 20)
-                    .build()
-                    .ok()
-            })
-            .flatten();
-        Self { names }
+        let (full, single): (Vec<&str>, Vec<&str>) = names
+            .into_iter()
+            .partition(|name| name.contains(char::is_whitespace));
+        Self {
+            full_names: alternation(&full, true),
+            single_names: alternation(&single, false),
+        }
     }
 
     /// The headline with every recognizable person removed.
@@ -126,11 +129,23 @@ impl Redactor {
                 })
                 .into_owned();
         }
-        if let Some(names) = &self.names {
+        for names in [&self.full_names, &self.single_names].into_iter().flatten() {
             text = replace_whole_words(names, &text, ANONYMOUS_AUTHOR);
         }
         text
     }
+}
+
+fn alternation(names: &[&str], ignore_case: bool) -> Option<Regex> {
+    if names.is_empty() {
+        return None;
+    }
+    let escaped: Vec<String> = names.iter().map(|name| regex::escape(name)).collect();
+    RegexBuilder::new(&format!("(?:{})", escaped.join("|")))
+        .case_insensitive(ignore_case)
+        .size_limit(64 << 20)
+        .build()
+        .ok()
 }
 
 /// Replaces matches that are not glued to letters or digits on either side.
@@ -157,7 +172,8 @@ mod tests {
     use super::*;
 
     fn redact(headline: &str) -> String {
-        Redactor::new(["Alice Example", "Bob", "dependabot[bot]", "Al"]).headline(headline)
+        Redactor::new(["Alice Example", "Bob", "dependabot[bot]", "Al", "Further"])
+            .headline(headline)
     }
 
     #[test]
@@ -213,6 +229,12 @@ mod tests {
         assert_eq!(redact("Bob's fix"), "a developer's fix");
         assert_eq!(redact("bobsled fix"), "bobsled fix", "not inside a word");
         assert_eq!(redact("Al fix"), "Al fix", "too short to search for");
+        assert_eq!(
+            redact("bob's fix"),
+            "bob's fix",
+            "one-word names match as written"
+        );
+        assert_eq!(redact("further work"), "further work");
     }
 
     #[test]
