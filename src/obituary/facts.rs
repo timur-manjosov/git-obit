@@ -17,6 +17,7 @@ use super::calendar::Moment;
 use super::cause::Cause;
 use super::names::{NameTraits, Role, Smell, analyze, similarity};
 use super::picker::Seed;
+use super::redact::Redactor;
 
 /// What to call an author who prefers not to be named.
 pub const ANONYMOUS_AUTHOR: &str = "a developer";
@@ -91,12 +92,16 @@ pub struct CommitFacts {
 }
 
 impl CommitFacts {
-    fn of(commit: &CommitInfo, settings: Settings) -> Self {
+    /// `redactor` is `Some` exactly when anonymizing: it takes people out of the headline.
+    fn of(commit: &CommitInfo, settings: Settings, redactor: Option<&Redactor>) -> Self {
         Self {
             id: commit.id.to_hex(),
             short_id: commit.id.short(),
             person: Person::of(commit, settings),
-            headline: commit.headline().to_owned(),
+            headline: redactor.map_or_else(
+                || commit.headline().to_owned(),
+                |redactor| redactor.headline(commit.headline()),
+            ),
             moment: Moment::from_commit_time(commit.time),
             is_merge: commit.is_merge(),
         }
@@ -275,14 +280,21 @@ impl Facts {
     #[must_use]
     pub fn gather(chronicle: &Chronicle, life: &Life, settings: Settings) -> Self {
         let head = chronicle.head().unwrap_or_else(|| CommitIdx::new(0));
-        let birth = CommitFacts::of(chronicle.commit(life.born_at()), settings);
+        let redactor = settings
+            .anonymous
+            .then(|| Redactor::new(chronicle.author_names()));
+        let birth = CommitFacts::of(
+            chronicle.commit(life.born_at()),
+            settings,
+            redactor.as_ref(),
+        );
         let burial = life.death().map(|(commit, death)| {
             Burial::of(
                 chronicle,
                 commit,
-                death.companions,
-                death.file_deleted,
+                (death.companions, death.file_deleted),
                 settings,
+                redactor.as_ref(),
             )
         });
 
@@ -353,13 +365,15 @@ impl Burial {
     fn of(
         chronicle: &Chronicle,
         commit: CommitIdx,
-        companions: u32,
-        file_deleted: bool,
+        (companions, file_deleted): (u32, bool),
         settings: Settings,
+        redactor: Option<&Redactor>,
     ) -> Self {
-        let facts = CommitFacts::of(chronicle.commit(commit), settings);
+        let info = chronicle.commit(commit);
+        let facts = CommitFacts::of(info, settings, redactor);
         Self {
-            cause: Cause::classify_death(&facts.headline, companions, file_deleted),
+            // The cause is read from what the commit really says, before any redaction.
+            cause: Cause::classify_death(info.headline(), companions, file_deleted),
             commit: facts,
             companions,
             file_deleted,

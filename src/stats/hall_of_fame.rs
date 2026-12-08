@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::chronicle::Chronicle;
 use crate::history::Horizon;
 use crate::lifecycle::{CommitIdx, EventKind, Life};
-use crate::obituary::{ANONYMOUS_AUTHOR, Moment, Seed, Settings};
+use crate::obituary::{ANONYMOUS_AUTHOR, Moment, Redactor, Seed, Settings};
 
 use super::{LifeCard, Window};
 
@@ -395,7 +395,11 @@ fn great_extinction(chronicle: &Chronicle, window: &Window, settings: Settings) 
         title: Title::GreatExtinction,
         holder: Holder::Commit {
             short_id: commit.id.short(),
-            headline: commit.headline().to_owned(),
+            headline: if settings.anonymous {
+                Redactor::new(chronicle.author_names()).headline(commit.headline())
+            } else {
+                commit.headline().to_owned()
+            },
             author,
             date: Moment::from_commit_time(commit.time).iso_date(),
             casualties,
