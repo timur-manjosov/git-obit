@@ -11,10 +11,16 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
+# Every job is bounded, so that a hung test fails within minutes instead of holding a
+# runner for GitHub's default of six hours. Each limit is at least seven times the
+# slowest green run measured so far (fmt 9 s, clippy 109 s, test 248 s on Windows,
+# MSRV 100 s, deny 24 s, install 93 s), which leaves room for a cold cache.
+# Time spent waiting for a runner does not count against the limit.
 jobs:
   fmt:
     name: rustfmt
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -24,6 +30,7 @@ jobs:
 
   clippy:
     name: clippy (${{ matrix.os }})
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -40,6 +47,7 @@ jobs:
 
   test:
     name: test (${{ matrix.os }})
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -61,6 +69,7 @@ jobs:
   msrv:
     name: test (Rust 1.90, the minimum supported version)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -74,6 +83,7 @@ jobs:
   deny:
     name: dependencies (advisories, licences, sources)
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
@@ -84,6 +94,7 @@ jobs:
   install:
     name: cargo install --path .
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
